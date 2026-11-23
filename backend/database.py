@@ -6,8 +6,8 @@ FITIF PostgreSQL 데이터베이스 연결 모듈
     FastAPI에서 PostgreSQL 데이터베이스에 접속할 때
     필요한 연결 객체를 생성한다.
 
-현재 개발 단계:
-    과거 CGM 데이터(cgm_reading_old) 조회 전용.
+연결 용도:
+    CGM과 회원 조회에는 읽기 전용 연결을, 회원가입에는 쓰기 연결을 사용한다.
 
 보안:
     DB 비밀번호는 Python 코드에 직접 작성하지 않고
@@ -45,11 +45,17 @@ def get_connection():
         연결에 실패하면 psycopg2.OperationalError 발생.
 
     주의:
-        현재 연결은 읽기 전용 트랜잭션을 사용한다.
-        사용자 정보 저장 API를 구현할 때에는
-        별도의 쓰기 권한 및 연결 방식을 설계해야 한다.
+        이 연결은 읽기 전용 트랜잭션을 사용한다.
     """
+    return _connect(options="-c default_transaction_read_only=on")
 
+
+def get_write_connection():
+    """회원가입용 연결을 연다. 쓰기 가능 여부는 DB 역할의 권한에 따른다."""
+    return _connect()
+
+
+def _connect(**connection_options):
     # DB 연결에 필요한 환경변수 목록
     required_keys = [
         "DB_HOST",
@@ -82,6 +88,5 @@ def get_connection():
         # DB 서버 응답을 최대 5초까지 기다린다.
         connect_timeout=5,
 
-        # SELECT만 허용하는 읽기 전용 트랜잭션
-        options="-c default_transaction_read_only=on"
+        **connection_options,
     )

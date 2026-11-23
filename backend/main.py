@@ -24,6 +24,7 @@ from fastapi import FastAPI, HTTPException, Query
 
 # backend 패키지의 DB 연결 함수
 from .database import get_connection
+from .routers.auth import router as auth_router
 
 
 # ==============================================
@@ -35,6 +36,7 @@ app = FastAPI(
     description="FITIF 건강정보 조회 및 분석 백엔드",
     version="0.1.0"
 )
+app.include_router(auth_router)
 
 
 # ==============================================
