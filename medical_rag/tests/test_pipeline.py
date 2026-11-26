@@ -4,6 +4,8 @@ import hashlib
 import unittest
 from dataclasses import replace
 from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from medical_rag.ingestion.chunker import SourceRange, chunk_text
@@ -11,8 +13,10 @@ from medical_rag.ingestion.pdf_parser import ParsedPdf, PdfPage, PdfSection
 from medical_rag.ingestion.review_gate import (
     ScopedUsagePermission, TextRange, TextReview, UsageOperation, UsagePermission, UsageRange,
 )
+from medical_rag.ingestion.source_intake import intake_pdf
 from medical_rag.retrieval.keyword_search import KeywordRetriever
 from medical_rag.retrieval.pipeline import ReviewedSearchPipeline
+from medical_rag.tests.test_source_intake import synthetic_extraction_approval, synthetic_pdf
 
 
 def digest(text):
@@ -637,3 +641,92 @@ class ReviewedSearchPipelineTests(unittest.TestCase):
                 self.assert_snapshot_empty(old)
                 self.assertIsNone(self.pipeline.approval_for(hit.chunk.chunk_id))
                 self.assertEqual(self.pipeline.search("syncworks injected"), ())
+
+
+class SourceIntakePipelineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = Path(cls.enterClassContext(TemporaryDirectory()))
+        text = "Sync is enabled. Private backup note."
+        cls.documents = []
+        for name, prefix in (("first", ""), ("second", " ")):
+            path = folder / f"{name}.pdf"
+            # Different PDF bytes, while extracted page text and review can match.
+            data = synthetic_pdf(text) + prefix.encode("ascii")
+            path.write_bytes(data)
+            cls.documents.append(intake_pdf(path, approval=synthetic_extraction_approval(data)))
+        cls.first, cls.second = cls.documents
+        page = cls.first.parsed.pages[0]
+        selection = "Sync is enabled."
+        assert page.text.startswith(selection)
+        bounds = TextRange(0, len(selection))
+        cls.review = TextReview(
+            document_id=cls.first.document_id, doi=cls.first.doi, pdf_page=1,
+            section_path=page.section_paths[0], reviewer_id="synthetic-reviewer",
+            reviewed_at=datetime(2026, 1, 1, tzinfo=timezone.utc), source_range=bounds,
+            source_sha256=digest(selection), page_text_sha256=digest(page.text),
+            approved=True, page_reading_order_verified=True,
+        )
+        cls.permission = ScopedUsagePermission(
+            document_id=cls.first.document_id, doi=cls.first.doi, version=cls.first.version,
+            evidence_reference="synthetic-scoped-evidence",
+            source_file_sha256=cls.first.source_file_sha256,
+            ranges=(UsageRange(1, bounds, digest(selection), frozenset({
+                UsageOperation.CHUNK_LOCAL, UsageOperation.SEARCH_BM25_LOCAL,
+            })),),
+        )
+
+    def setUp(self):
+        self.pipeline = ReviewedSearchPipeline()
+
+    def rebuild(self, intake, permission, review=None):
+        self.pipeline.rebuild(
+            intake.parsed, (review if review is not None else self.review,),
+            version=intake.version, source_file_sha256=intake.source_file_sha256,
+            permission=permission,
+        )
+
+    def test_intake_result_builds_search_with_verified_provenance(self):
+        self.rebuild(self.first, self.permission)
+        (hit,) = self.pipeline.search("sync")
+        (span,) = hit.chunk.source_ranges
+        self.assertEqual((span.pdf_page, span.start, span.end), (1, 0, len("Sync is enabled.")))
+        self.assertEqual(hit.chunk.text, "Sync is enabled.")
+        self.assertEqual(hit.chunk.section_path, self.review.section_path)
+        self.assertTrue(hit.chunk.matches_source({1: self.first.parsed.pages[0].text}))
+        approval = self.pipeline.approval_for(hit.chunk.chunk_id)
+        self.assertIs(approval.chunk, hit.chunk)
+        self.assertEqual(approval.span_reviews, ((span, self.review),))
+        self.assertEqual(approval.permission.source_file_sha256, self.first.source_file_sha256)
+        self.assertEqual(self.pipeline.search("private"), ())
+
+    def test_scoped_approval_cannot_be_reused_for_a_different_snapshot(self):
+        self.assertEqual(self.first.parsed, self.second.parsed)
+        self.assertNotEqual(self.first.source_file_sha256, self.second.source_file_sha256)
+        self.rebuild(self.first, self.permission)
+        old = self.pipeline.search("sync")[0].chunk
+        self.rebuild(self.second, self.permission)
+        self.assertEqual(self.pipeline.search("sync"), ())
+        self.assertIsNone(self.pipeline.approval_for(old.chunk_id))
+
+    def test_extraction_approval_does_not_grant_chunking_or_search(self):
+        for operations in (None, {UsageOperation.EXTRACT_LOCAL},
+                           {UsageOperation.CHUNK_LOCAL}, {UsageOperation.SEARCH_BM25_LOCAL}):
+            with self.subTest(operations=operations):
+                grant = self.permission.ranges[0]
+                permission = None if operations is None else replace(self.permission, ranges=(
+                    replace(grant, allowed_operations=frozenset(operations)),
+                ))
+                self.rebuild(self.first, permission)
+                self.assertEqual(self.pipeline.search("sync"), ())
+
+    def test_intake_result_does_not_bypass_quality_or_review_hash_checks(self):
+        for review in (replace(self.review, approved=False),
+                       replace(self.review, source_sha256="0" * 64)):
+            with self.subTest(review=review):
+                self.rebuild(self.first, self.permission)
+                old = self.pipeline.search("sync")[0].chunk
+                with self.assertRaises(ValueError):
+                    self.rebuild(self.first, self.permission, review=review)
+                self.assertEqual(self.pipeline.search("sync"), ())
+                self.assertIsNone(self.pipeline.approval_for(old.chunk_id))

@@ -34,7 +34,7 @@ py -3.11 -m venv .venv
 .venv\Scripts\python.exe -B -m unittest discover -s medical_rag/tests -p "test_scoped_usage_permission.py" -v
 ```
 
-STEP 04-B 독립 재검증에서 기존 128개, STEP 03-B 통합 테스트 12개, STEP 04-A 결함 회귀 테스트 8개를 합한 **148개가 모두 통과**했다. 실패·오류·건너뜀은 각각 0개였다. 테스트는 합성 문자열과 자동 정리되는 임시 합성 PDF를 사용한다.
+STEP 05-D-2 독립 재검증에서 STEP 04-B 기준선 148개, STEP 05-C 신규 14개, STEP 05-D-1 만료 회귀 4개를 합한 **166개가 모두 통과**했다. 실패·오류·건너뜀은 각각 0개였다. 테스트에는 합성 문자열과 자동 정리되는 임시 합성 PDF를 사용한다.
 
 ## 검색과 답변의 경계
 
@@ -59,9 +59,24 @@ STEP 04-B 독립 재검증에서 기존 128개, STEP 03-B 통합 테스트 12개
 | 기능 | 구현 범위 |
 | --- | --- |
 | 문헌 카탈로그 | [카탈로그](sources/catalog.json)에 24건의 서지·권한 상태 메타데이터 등록 |
-| PDF 파싱과 출처 추적 | [PDF 파서](ingestion/pdf_parser.py)는 특정 판본의 페이지·북마크 구조를 처리한다. [청커](ingestion/chunker.py)는 검수 범위를 청킹하고 추적 가능한 PDF 페이지별 문자 오프셋을 보존한다. |
+| PDF 수집·파싱과 출처 추적 | [수집 계층](ingestion/source_intake.py)은 추출 승인과 원본 바이트를 확인한다. [PDF 파서](ingestion/pdf_parser.py)는 특정 판본의 페이지·북마크 구조를 처리한다. [청커](ingestion/chunker.py)는 검수 범위의 PDF 페이지별 문자 오프셋을 보존한다. |
 | 검수 | [검수 게이트](ingestion/review_gate.py)는 품질 검수 로직을 공유한다. 독립 API `approved_text_blocks()`는 기존 `UsagePermission` 계약을 유지한다. |
 | 권한과 검색 | [ReviewedSearchPipeline](retrieval/pipeline.py)은 `ScopedUsagePermission`과 `is_usage_allowed()`를 적용해 허용된 범위만 [로컬 BM25](retrieval/keyword_search.py)에 등록한다. 레거시 권한만 전달하면 인덱스를 생성하지 않는다. |
+
+### 로컬 문헌 수집
+
+```python
+def intake_pdf(
+    path: str | Path, *, approval: ExtractionApproval | None = None,
+    max_bytes: int = MAX_SOURCE_BYTES,
+) -> IntakeResult:
+```
+
+- `ExtractionApproval`의 필수 필드는 `document_id`, `doi`, `version`, `source_url`, `evidence_reference`, `approved_by`, `approved_at`, `expires_at`, `source_file_sha256`이다. 기본값은 `approved=False`, `revoked=False`, `allowed_operations=frozenset()`, `extraction_scope=None`이다.
+- 지정 문헌·판본·출처 및 승인 근거를 대조하고, 정확히 `approved=True`와 `revoked=False`인 기록만 허용한다. 시간대가 있는 승인·만료 시각에 `approved_at <= now < expires_at`을 적용하며, 명시적 `EXTRACT_LOCAL`과 `ExtractionScope.FULL_DOCUMENT` 권한 및 승인 원본 SHA-256을 요구한다.
+- 최초 검사 후 원본을 한 번 열고 최대 32 MiB까지 허용한다. 읽기 요청은 지정 한도에 1바이트를 더해 초과를 감지한다. 불변 `bytes`에서 SHA-256을 독립 계산해 승인 해시와 대조하고, 파서 호출 직전에 새 UTC 시각으로 승인을 재검사한 뒤 동일 바이트를 스트림으로 파싱한다.
+- `IntakeResult`는 `parsed`, `source_file_sha256`, `document_id`, `doi`, `version`, `source_url`, `extraction_evidence_reference`를 담는다. 원본 바이트는 결과에 보관하지 않는다. 필드를 직접 채운 객체에는 신뢰된 수집 과정의 보증이 없다.
+- `parse_pdf()`는 저수준 호환 API다. 운영 문헌 처리에는 권한을 확인하는 `intake_pdf()`를 사용해야 하며, 실제 서비스 진입점의 강제 연결과 실제 문헌 승인은 후속 과제다.
 
 ### 검색 인덱스 구축
 
@@ -77,8 +92,8 @@ def rebuild(
 ) -> None:
 ```
 
-- 호출자가 파싱에 사용한 것과 동일한 원본 바이트에서 SHA-256을 독립적으로 계산해 전달한다. 파이프라인은 이 값과 권한 기록을 비교한다. 원본 바이트와 `ParsedPdf`의 연결을 증명하는 수집 절차는 후속 과제다.
-- 검수 블록 전체의 `CHUNK_LOCAL` 권한을 확인한 뒤 블록별로 청킹한다. 하위 범위를 요청해도 이를 포함하는 단일 승인 구간의 전체 원문을 해시해 대조한다.
+- 신뢰된 수집 결과의 `parsed`, `version`, 독립 계산한 `source_file_sha256`을 `ReviewedSearchPipeline.rebuild()`에 전달한다. 품질 검수 기록과 추출 후의 `ScopedUsagePermission`은 별도로 제공한다. 파이프라인은 전달받은 파일 해시와 권한 기록을 비교한다.
+- 추출·청킹·검색 권한은 각각 독립적으로 확인한다. 검수 블록 전체의 `CHUNK_LOCAL` 권한을 확인한 뒤 블록별로 청킹한다. 하위 범위를 요청해도 이를 포함하는 단일 승인 구간의 전체 원문을 해시해 대조한다.
 - 청크의 복사 텍스트와 오프셋을 원문에 대조하고 청커의 분할·렌더링 규칙으로 텍스트와 매핑을 재구성한다. 모든 원문 범위에 `SEARCH_BM25_LOCAL`이 확인된 청크만 등록한다. 제외된 청크는 문서 수·빈도·평균 길이 등 검색 통계에 참여하지 않는다.
 - 구축 시작 시 기존 스냅샷을 비우고, 무효화 또는 새 구축으로 세대가 바뀌면 이전 구축 결과의 게시를 막는다. 권한 변경을 확인한 호출자는 `invalidate()` 후 최신 기록으로 재구축한다. 호출은 순차 실행 또는 외부 직렬화를 전제로 한다.
 
