@@ -1,16 +1,17 @@
 # 개발 재개 지점
 
-- 마지막 완료 기준선은 **STEP 02-C-1** 의료 RAG 로컬 커밋 `630ad246e94f6fafe1fb7374e6c4375c42ed5666`이다.
-- **STEP 02-C-2** 관리 문서 작성 및 검토 완료. 문서는 미추적 상태로 작성됐으며 커밋은 미수행이다.
-- 다음 기능 개발은 별도 승인 후 **STEP 03** 신규 `ScopedUsagePermission`을 기존 RAG 파이프라인에 연결하는 작업이다. 구현 방법은 실제 코드를 재확인한 뒤 확정한다.
+- 마지막 검증 완료는 **STEP 04-B** 신규 이용권한 파이프라인 독립 재검증이다. 합성 테스트 148개가 통과했다.
+- 현재 단계는 **STEP 04-C** 구현 기록 갱신 및 로컬 커밋 준비다. 관리 문서 기준 커밋은 `31e3dc6f605b137d40fa84856ea377d894fe6ab0`이며, 신규 구현 및 문서 갱신의 커밋은 별도 진행한다.
+- 다음 기능 개발 단계는 별도 승인 후 **STEP 05** 첫 의료 문헌 이용권한 및 처리 선행 조건 검토다.
 
-## STEP 03 검토 대상과 목표
+## STEP 05 선행 조건
 
-- 수집·검수 [review_gate.py](../medical_rag/ingestion/review_gate.py), [chunker.py](../medical_rag/ingestion/chunker.py)
-- 검색 [keyword_search.py](../medical_rag/retrieval/keyword_search.py), [pipeline.py](../medical_rag/retrieval/pipeline.py)
-- 회귀 [test_pipeline.py](../medical_rag/tests/test_pipeline.py), [test_scoped_usage_permission.py](../medical_rag/tests/test_scoped_usage_permission.py)
+1. 공식 출처, 문헌 ID·DOI·판본 및 이용권한 근거를 확인하고 제한과 예외를 기록한다.
+2. 추출, 청킹, BM25 검색, 인용 및 필요한 기타 작업의 권한을 각각 확인한다. 실제 PDF 열람·추출에 필요한 권한은 수행 전에 확보한다.
+3. 실제 파싱 대상과 동일한 원본 바이트에서 SHA-256을 독립적으로 계산하고 `ParsedPdf`와 연결하는 방법을 확정한다.
+4. 원문 품질 검수 기록과 작업별 이용권한 승인 기록을 분리한다. 현재 [첫 문헌 권한 문서](../medical_rag/evaluation/FIRST_DOCUMENT_PERMISSION.md)는 승인 전 초안이다.
 
-청킹과 BM25 검색 권한을 각각 검사한다. 문헌 ID·DOI·판본·파일 해시·페이지·범위·승인 근거를 대조하고 전체 허용 범위 원문의 해시를 재검증한다. 미승인 영역을 차단하고 레거시 권한만으로 신규 경로를 승인하지 않는다. 권한 변경·철회 시 결과 무효화 방식을 검토하고 합성 통합 테스트로 검증한다. STEP 02-C-2에서 STEP 03 코드는 변경하지 않았다.
+STEP 04-C는 문서 갱신과 후보 검증 단계이며 실제 문헌의 승인·처리는 수행하지 않는다.
 
 ## 보류
 

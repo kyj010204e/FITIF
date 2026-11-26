@@ -34,7 +34,7 @@ py -3.11 -m venv .venv
 .venv\Scripts\python.exe -B -m unittest discover -s medical_rag/tests -p "test_scoped_usage_permission.py" -v
 ```
 
-STEP 01 기준선은 기존 102개와 신규 권한 테스트 26개로 구성된다. 전체 128개가 통과했고 실패, 오류, 건너뜀은 각각 0개였다. 테스트는 합성 문자열과 자동 정리되는 임시 합성 PDF를 사용한다.
+STEP 04-B 독립 재검증에서 기존 128개, STEP 03-B 통합 테스트 12개, STEP 04-A 결함 회귀 테스트 8개를 합한 **148개가 모두 통과**했다. 실패·오류·건너뜀은 각각 0개였다. 테스트는 합성 문자열과 자동 정리되는 임시 합성 PDF를 사용한다.
 
 ## 검색과 답변의 경계
 
@@ -60,8 +60,27 @@ STEP 01 기준선은 기존 102개와 신규 권한 테스트 26개로 구성된
 | --- | --- |
 | 문헌 카탈로그 | [카탈로그](sources/catalog.json)에 24건의 서지·권한 상태 메타데이터 등록 |
 | PDF 파싱과 출처 추적 | [PDF 파서](ingestion/pdf_parser.py)는 특정 판본의 페이지·북마크 구조를 처리한다. [청커](ingestion/chunker.py)는 검수 범위를 청킹하고 추적 가능한 PDF 페이지별 문자 오프셋을 보존한다. |
-| 검수와 검색 | [검수 게이트](ingestion/review_gate.py)의 `approved_text_blocks()`와 [ReviewedSearchPipeline](retrieval/pipeline.py)은 레거시 `UsagePermission`을 사용한다. 검수된 텍스트를 청킹하고 [로컬 BM25 검색](retrieval/keyword_search.py)에 등록한다. |
-| 세분화된 이용권한 | `ScopedUsagePermission`과 `is_usage_allowed()`는 작업·문헌 판본·원본 파일 해시·페이지·문자 범위를 검사한다. [회귀 테스트](tests/test_scoped_usage_permission.py)가 있으며 기존 검수 게이트와 검색 파이프라인에는 아직 연결되지 않았다. |
+| 검수 | [검수 게이트](ingestion/review_gate.py)는 품질 검수 로직을 공유한다. 독립 API `approved_text_blocks()`는 기존 `UsagePermission` 계약을 유지한다. |
+| 권한과 검색 | [ReviewedSearchPipeline](retrieval/pipeline.py)은 `ScopedUsagePermission`과 `is_usage_allowed()`를 적용해 허용된 범위만 [로컬 BM25](retrieval/keyword_search.py)에 등록한다. 레거시 권한만 전달하면 인덱스를 생성하지 않는다. |
+
+### 검색 인덱스 구축
+
+```python
+def rebuild(
+    self,
+    parsed: ParsedPdf,
+    reviews: Iterable[TextReview],
+    *,
+    version: str,
+    permission: ScopedUsagePermission | None = None,
+    source_file_sha256: str | None = None,
+) -> None:
+```
+
+- 호출자가 파싱에 사용한 것과 동일한 원본 바이트에서 SHA-256을 독립적으로 계산해 전달한다. 파이프라인은 이 값과 권한 기록을 비교한다. 원본 바이트와 `ParsedPdf`의 연결을 증명하는 수집 절차는 후속 과제다.
+- 검수 블록 전체의 `CHUNK_LOCAL` 권한을 확인한 뒤 블록별로 청킹한다. 하위 범위를 요청해도 이를 포함하는 단일 승인 구간의 전체 원문을 해시해 대조한다.
+- 청크의 복사 텍스트와 오프셋을 원문에 대조하고 청커의 분할·렌더링 규칙으로 텍스트와 매핑을 재구성한다. 모든 원문 범위에 `SEARCH_BM25_LOCAL`이 확인된 청크만 등록한다. 제외된 청크는 문서 수·빈도·평균 길이 등 검색 통계에 참여하지 않는다.
+- 구축 시작 시 기존 스냅샷을 비우고, 무효화 또는 새 구축으로 세대가 바뀌면 이전 구축 결과의 게시를 막는다. 권한 변경을 확인한 호출자는 `invalidate()` 후 최신 기록으로 재구축한다. 호출은 순차 실행 또는 외부 직렬화를 전제로 한다.
 
 실제 의료 문헌의 이용권한 승인과 검색 품질 검증은 남아 있다. 임베딩·벡터 검색, Gemma-RAG 연결, 생성 응답의 출처 검증, 의료 안전성 평가도 후속 범위다.
 

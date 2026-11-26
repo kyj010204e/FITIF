@@ -106,6 +106,22 @@ def _is_text_range(value: object) -> bool:
     )
 
 
+def _matches_scoped_source(
+    permission: object, document_id: str, doi: str, version: str,
+    source_file_sha256: str | None,
+) -> bool:
+    return (
+        isinstance(permission, ScopedUsagePermission)
+        and all(isinstance(value, str) and value.strip()
+                for value in (document_id, doi, version, permission.evidence_reference))
+        and (document_id, doi, version) == (permission.document_id, permission.doi, permission.version)
+        and isinstance(source_file_sha256, str)
+        and _is_sha256(source_file_sha256)
+        and _is_sha256(permission.source_file_sha256)
+        and source_file_sha256.lower() == permission.source_file_sha256.lower()
+    )
+
+
 def is_usage_allowed(
     permission: ScopedUsagePermission | None,
     operation: UsageOperation | str,
@@ -135,12 +151,7 @@ def is_usage_allowed(
 
     if (
         not isinstance(permission, ScopedUsagePermission)
-        or not all(isinstance(value, str) and value.strip()
-                   for value in (document_id, doi, version, permission.evidence_reference))
-        or (document_id, doi, version) != (permission.document_id, permission.doi, permission.version)
-        or not _is_sha256(source_file_sha256)
-        or not _is_sha256(permission.source_file_sha256)
-        or source_file_sha256.lower() != permission.source_file_sha256.lower()
+        or not _matches_scoped_source(permission, document_id, doi, version, source_file_sha256)
         or type(pdf_page) is not int
         or pdf_page < 1
         or not _is_text_range(source_range)
@@ -212,6 +223,15 @@ def approved_text_blocks(
     ):
         raise ValueError("Document usage permission is incomplete or does not match")
 
+    return _quality_reviewed_blocks(parsed, records, version=version)
+
+
+def _quality_reviewed_blocks(
+    parsed: ParsedPdf, records: tuple[TextReview, ...], *, version: str,
+) -> tuple[TextBlock, ...]:
+    """Validate quality and preserve source offsets without granting usage rights."""
+    if not records:
+        return ()
     pages = {page.page_number: page for page in parsed.pages}
     if len(pages) != len(parsed.pages):
         raise ValueError("Parser result contains duplicate physical pages")
