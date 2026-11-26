@@ -58,8 +58,9 @@ STEP 05-D-2 독립 재검증에서 STEP 04-B 기준선 148개, STEP 05-C 신규 
 
 | 기능 | 구현 범위 |
 | --- | --- |
-| 문헌 카탈로그 | [카탈로그](sources/catalog.json)에 24건의 서지·권한 상태 메타데이터 등록 |
+| 문헌 카탈로그 | [카탈로그](sources/catalog.json)에 PDF 23건과 웹 자료 3건의 메타데이터 등록. [문헌 프로필](ingestion/document_profiles.py)에서 문헌·판본 ID와 작업별 검토 상태 검증 |
 | PDF 수집·파싱과 출처 추적 | [수집 계층](ingestion/source_intake.py)은 추출 승인과 원본 바이트를 확인한다. [PDF 파서](ingestion/pdf_parser.py)는 특정 판본의 페이지·북마크 구조를 처리한다. [청커](ingestion/chunker.py)는 검수 범위의 PDF 페이지별 문자 오프셋을 보존한다. |
+| 범용 수집 | `intake_profile_pdf()`는 등록된 프로필과 별도 승인을 검사하고 전체 또는 승인 페이지를 동일 해시 스냅샷에서 처리한다. 실제 파서 등록은 ADA/EASD 1건이며 DOI·ISBN 경로는 합성 검증을 마쳤다. [수집 계약](ingestion/README.md) · [WHO 등록 준비](sources/README.md#who-파서-프로필-등록-준비) |
 | 검수 | [검수 게이트](ingestion/review_gate.py)는 품질 검수 로직을 공유한다. 독립 API `approved_text_blocks()`는 기존 `UsagePermission` 계약을 유지한다. |
 | 권한과 검색 | [ReviewedSearchPipeline](retrieval/pipeline.py)은 `ScopedUsagePermission`과 `is_usage_allowed()`를 적용해 허용된 범위만 [로컬 BM25](retrieval/keyword_search.py)에 등록한다. 레거시 권한만 전달하면 인덱스를 생성하지 않는다. |
 

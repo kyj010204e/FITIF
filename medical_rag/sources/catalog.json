@@ -11,7 +11,10 @@
     "language": "ko",
     "review_status": "pending",
     "license_status": "unverified",
-    "ingestion_status": "not_started"
+    "ingestion_status": "not_started",
+    "edition_id": "kda-diabetes-guideline-2025-ed09-summary-rev-2026-02-12:rev-2026-02-12",
+    "source_kind": "pdf",
+    "priority": "high"
   },
   {
     "document_id": "kdca-healthinfo-5305",
@@ -25,7 +28,9 @@
     "language": "ko",
     "review_status": "pending",
     "license_status": "unverified",
-    "ingestion_status": "not_started"
+    "ingestion_status": "not_started",
+    "edition_id": "kdca-healthinfo-5305:snapshot-2026-10-23",
+    "source_kind": "web"
   },
   {
     "document_id": "kdca-healthinfo-6900",
@@ -39,7 +44,9 @@
     "language": "ko",
     "review_status": "pending",
     "license_status": "unverified",
-    "ingestion_status": "not_started"
+    "ingestion_status": "not_started",
+    "edition_id": "kdca-healthinfo-6900:snapshot-2026-09-28",
+    "source_kind": "web"
   },
   {
     "document_id": "kdca-healthinfo-3388",
@@ -53,7 +60,9 @@
     "language": "ko",
     "review_status": "pending",
     "license_status": "unverified",
-    "ingestion_status": "not_started"
+    "ingestion_status": "not_started",
+    "edition_id": "kdca-healthinfo-3388:snapshot-2026-08-04",
+    "source_kind": "web"
   },
   {
     "document_id": "ada-soc-2026-introduction-methodology",
@@ -68,7 +77,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "high"
+    "priority": "high",
+    "edition_id": "ada-soc-2026-introduction-methodology:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["연구 방법론 및 참고 정보"]
   },
   {
     "document_id": "ada-soc-2026-chapter-01",
@@ -83,7 +95,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "medium"
+    "priority": "medium",
+    "edition_id": "ada-soc-2026-chapter-01:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["진료 체계", "건강 형평성"]
   },
   {
     "document_id": "ada-soc-2026-chapter-02",
@@ -98,7 +113,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "high"
+    "priority": "high",
+    "edition_id": "ada-soc-2026-chapter-02:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["진단 및 분류", "기타 특수 환자군"]
   },
   {
     "document_id": "ada-soc-2026-chapter-03",
@@ -113,7 +131,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "medium"
+    "priority": "medium",
+    "edition_id": "ada-soc-2026-chapter-03:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["식단 및 영양", "운동 및 신체활동", "체중 관리"]
   },
   {
     "document_id": "ada-soc-2026-chapter-04",
@@ -128,7 +149,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "medium"
+    "priority": "medium",
+    "edition_id": "ada-soc-2026-chapter-04:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["약물 및 합병증", "기타 특수 환자군"]
   },
   {
     "document_id": "ada-soc-2026-chapter-05",
@@ -143,7 +167,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "high"
+    "priority": "high",
+    "edition_id": "ada-soc-2026-chapter-05:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["식단 및 영양", "운동 및 신체활동"]
   },
   {
     "document_id": "ada-soc-2026-chapter-06",
@@ -158,7 +185,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "high"
+    "priority": "high",
+    "edition_id": "ada-soc-2026-chapter-06:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["혈당 관리 및 CGM", "저혈당 예방 및 대처"]
   },
   {
     "document_id": "ada-soc-2026-chapter-07",
@@ -173,7 +203,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "high"
+    "priority": "high",
+    "edition_id": "ada-soc-2026-chapter-07:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["혈당 관리 및 CGM"]
   },
   {
     "document_id": "ada-soc-2026-chapter-08",
@@ -188,7 +221,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "high"
+    "priority": "high",
+    "edition_id": "ada-soc-2026-chapter-08:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["체중 관리", "식단 및 영양"]
   },
   {
     "document_id": "ada-soc-2026-chapter-09",
@@ -203,7 +239,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "high"
+    "priority": "high",
+    "edition_id": "ada-soc-2026-chapter-09:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["혈당 관리 및 CGM", "약물 및 합병증", "저혈당 예방 및 대처"]
   },
   {
     "document_id": "ada-soc-2026-chapter-10",
@@ -218,7 +257,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "medium"
+    "priority": "medium",
+    "edition_id": "ada-soc-2026-chapter-10:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["혈압 및 심혈관 건강"]
   },
   {
     "document_id": "ada-soc-2026-chapter-11",
@@ -233,7 +275,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "medium"
+    "priority": "medium",
+    "edition_id": "ada-soc-2026-chapter-11:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["약물 및 합병증"]
   },
   {
     "document_id": "ada-soc-2026-chapter-12",
@@ -248,7 +293,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "medium"
+    "priority": "medium",
+    "edition_id": "ada-soc-2026-chapter-12:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["약물 및 합병증"]
   },
   {
     "document_id": "ada-soc-2026-chapter-13",
@@ -263,7 +311,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "high"
+    "priority": "high",
+    "edition_id": "ada-soc-2026-chapter-13:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["중노년층 당뇨병 관리", "저혈당 예방 및 대처"]
   },
   {
     "document_id": "ada-soc-2026-chapter-14",
@@ -278,7 +329,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "low"
+    "priority": "low",
+    "edition_id": "ada-soc-2026-chapter-14:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["기타 특수 환자군"]
   },
   {
     "document_id": "ada-soc-2026-chapter-15",
@@ -293,7 +347,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "low"
+    "priority": "low",
+    "edition_id": "ada-soc-2026-chapter-15:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["기타 특수 환자군"]
   },
   {
     "document_id": "ada-soc-2026-chapter-16",
@@ -308,7 +365,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "low"
+    "priority": "low",
+    "edition_id": "ada-soc-2026-chapter-16:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["기타 특수 환자군", "혈당 관리 및 CGM"]
   },
   {
     "document_id": "ada-soc-2026-chapter-17",
@@ -323,7 +383,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "low"
+    "priority": "low",
+    "edition_id": "ada-soc-2026-chapter-17:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["연구 방법론 및 참고 정보"]
   },
   {
     "document_id": "ada-soc-2026-disclosures",
@@ -338,7 +401,10 @@
     "license_status": "tdm_ml_permission_required",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "low"
+    "priority": "low",
+    "edition_id": "ada-soc-2026-disclosures:diabetes-care-49-suppl-1",
+    "source_kind": "pdf",
+    "topics": ["연구 방법론 및 참고 정보"]
   },
   {
     "document_id": "ada-easd-type2-diabetes-consensus-2026-diabetologia",
@@ -357,6 +423,56 @@
     "license_notes": "원문 처리 전 제3자 자료의 크레디트와 라이선스 예외를 확인하고 필요하면 권리자의 허락을 받는다. 출처·저자 표시, 라이선스 링크와 변경 사항 표시 조건을 확인한다.",
     "review_status": "pending",
     "ingestion_status": "not_started",
-    "priority": "high"
+    "priority": "high",
+    "edition_id": "ada-easd-type2-diabetes-consensus-2026-diabetologia:vor-2026-10-02",
+    "source_kind": "pdf",
+    "topics": ["식단 및 영양", "운동 및 신체활동", "혈당 관리 및 CGM", "저혈당 예방 및 대처", "혈압 및 심혈관 건강", "중노년층 당뇨병 관리", "체중 관리", "약물 및 합병증"],
+    "source_file_sha256": "e286df096fc8827d2c3d0782d8c9caa457a9da00f85beb1d6cf0f765c6838879",
+    "parser_profile": "ada-easd-diabetologia-2026",
+    "parser_config_version": "1",
+    "publication_date": "2026-10-02"
+  },
+  {
+    "document_id": "who-physical-activity-sedentary-behaviour-2020",
+    "edition_id": "who-physical-activity-sedentary-behaviour-2020:isbn-9789240015128",
+    "title": "WHO Guidelines on Physical Activity and Sedentary Behaviour",
+    "publisher": "World Health Organization",
+    "year": 2020,
+    "language": "en",
+    "source_kind": "pdf",
+    "electronic_isbn": "978-92-4-001512-8",
+    "print_isbn": "978-92-4-001513-5",
+    "evidence_role": "운동 및 신체활동 권고 근거",
+    "topics": [
+      "운동 및 신체활동",
+      "기타 특수 환자군"
+    ],
+    "priority": "high",
+    "license_status": "CC BY-NC-SA 3.0 IGO",
+    "review_status": "pending",
+    "ingestion_status": "not_started",
+    "operation_rights": {}
+  },
+  {
+    "document_id": "who-physical-activity-older-people-toolkit-2023",
+    "edition_id": "who-physical-activity-older-people-toolkit-2023:isbn-9789240076648",
+    "title": "Promoting physical activity for older people: A toolkit for action",
+    "publisher": "World Health Organization",
+    "year": 2023,
+    "language": "en",
+    "source_kind": "pdf",
+    "electronic_isbn": "978-92-4-007664-8",
+    "print_isbn": "978-92-4-007665-5",
+    "local_filename": "Promoting Physical Activity for Older People2023.pdf",
+    "physical_page_count": 40,
+    "source_file_size_bytes": 655558,
+    "source_file_sha256": "1972c6b2c97a13571d8512e2dc20d412bed3f6dd947a692c5d328df6a25885dd",
+    "evidence_role": "노인 신체활동 실천 및 행동 개선 지원 근거",
+    "topics": ["노인 운동", "낙상 예방", "신체 기능", "운동 참여 유도", "행동 변화", "디지털 건강 상담"],
+    "priority": "high",
+    "license_status": "CC BY-NC-SA 3.0 IGO",
+    "review_status": "pending",
+    "ingestion_status": "not_started",
+    "operation_rights": {}
   }
 ]

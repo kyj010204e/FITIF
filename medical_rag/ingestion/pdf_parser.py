@@ -1,29 +1,28 @@
-"""In-memory extraction for the reviewed layout of the ADA/EASD 2026 PDF.
+"""Profile-based PDF extraction with a compatible ADA/EASD entry point.
 
 Extracted text is untrusted source data. Extraction does not approve medical
 content, determine reading order, or authorize embedding.
 """
 
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO, Iterator, Literal, Sequence
+from typing import BinaryIO, Iterator, Literal
 
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 from pypdf.generic import Destination
 
-
-DOCUMENT_ID = "ada-easd-type2-diabetes-consensus-2026-diabetologia"
-DOI = "10.1007/s00125-026-06855-7"
-REFERENCES_START_PAGE = 39
-
-PAGE_REVIEW_REASONS = {
-    **{page: "image_dominant" for page in (3, 11, 12, 21, 35)},
-    **{page: "rotated_table_1" for page in range(6, 10)},
-    13: "figure_3_caption_and_body",
-    32: "mixed_figure_and_body",
-    39: "references_boundary",
-}
+from .parser_profiles import (
+    ADA_EASD_PROFILE,
+    DOCUMENT_ID as DOCUMENT_ID,
+    DOI as DOI,
+    PAGE_REVIEW_REASONS as PAGE_REVIEW_REASONS,
+    REFERENCES_START_PAGE as REFERENCES_START_PAGE,
+    ParserProfile,
+)
+from .pdf_layout import PdfRegion, describe_regions
 
 
 @dataclass(frozen=True)
@@ -44,15 +43,19 @@ class PdfPage:
     review_reasons: tuple[str, ...]
     printed_page_number: int | None = field(default=None, init=False)
     embedding_approved: bool = field(default=False, init=False)
+    regions: tuple[PdfRegion, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
 class ParsedPdf:
     document_id: str
-    doi: str
+    doi: str | None
     pages: tuple[PdfPage, ...]
     sections: tuple[PdfSection, ...]
     reading_order_verified: bool = field(default=False, init=False)
+    edition_id: str | None = field(default=None, compare=False)
+    identifier_kind: str | None = field(default=None, compare=False)
+    identifier: str | None = field(default=None, compare=False)
 
 
 def _read_sections(
@@ -87,50 +90,132 @@ def parse_pdf(path: str | Path) -> ParsedPdf:
 
 
 def _parse_pdf_stream(stream: BinaryIO) -> ParsedPdf:
-    """Parse the supported layout from a caller-owned binary stream."""
-    reader = PdfReader(stream)
+    """Keep the existing stream contract used by authorized legacy intake."""
+    return parse_pdf_stream(stream, profile=ADA_EASD_PROFILE)
+
+
+def _selected_pages(page_numbers: Sequence[int] | None, count: int) -> set[int] | None:
+    if page_numbers is None:
+        return None
+    if not isinstance(page_numbers, Sequence) or isinstance(page_numbers, (str, bytes, bytearray)):
+        raise ValueError("Expected a sequence of physical page numbers")
+    numbers = tuple(page_numbers)
+    if not numbers or any(type(number) is not int or not 1 <= number <= count for number in numbers):
+        raise ValueError("Invalid physical page selection")
+    selected = set(numbers)
+    if len(selected) != len(numbers):
+        raise ValueError("Duplicate physical page selection")
+    return selected
+
+
+def _normalize_identifier(value: object, kind: str) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = value.strip().casefold()
+    if kind == "doi":
+        value = value.removeprefix("https://doi.org/").removeprefix("doi:")
+        return value if re.fullmatch(r"10\.[0-9]{4,9}/[^\s]+", value) else None
+    if kind in {"electronic_isbn", "print_isbn"}:
+        value = re.sub(r"^(?:urn:isbn:|isbn(?:-13)?\s*:\s*)", "", value)
+        if re.fullmatch(r"[0-9]+(?:[- ][0-9]+)*", value):
+            digits = value.replace("-", "").replace(" ", "")
+            if len(digits) == 13 and not sum(
+                int(digit) * (1 + 2 * (index % 2)) for index, digit in enumerate(digits)
+            ) % 10:
+                return digits
+    return None
+
+
+def _matches_pdf_identifier(reader: PdfReader, profile: ParserProfile) -> bool:
     xmp = reader.xmp_metadata
     identifier = xmp.dc_identifier if xmp else None
-    if identifier not in (DOI, f"https://doi.org/{DOI}") or len(reader.pages) != 57:
-        raise ValueError("PDF does not match the supported ADA/EASD 2026 edition")
+    if profile == ADA_EASD_PROFILE:
+        return identifier in (profile.identifier, f"https://doi.org/{profile.identifier}")
+
+    key = {
+        "doi": "/DOI",
+        "electronic_isbn": "/ElectronicISBN",
+        "print_isbn": "/PrintISBN",
+    }.get(profile.identifier_kind)
+    if key is None:
+        return False
+    metadata = reader.metadata or {}
+    typed = metadata.get(key)
+    if typed is None and profile.identifier_kind != "doi":
+        typed = metadata.get("/ISBN")
+    supplied = [value for value in (identifier, typed) if value is not None]
+    expected = _normalize_identifier(profile.identifier, profile.identifier_kind)
+    return expected is not None and bool(supplied) and all(
+        _normalize_identifier(value, profile.identifier_kind) == expected for value in supplied
+    )
+
+
+def parse_pdf_stream(
+    stream: BinaryIO, *, profile: ParserProfile, page_numbers: Sequence[int] | None = None,
+) -> ParsedPdf:
+    """Parse a caller-owned stream using preselected settings, without granting rights.
+
+    A selection is validated before extraction and returned in physical order.
+    Page text and its offsets use the raw pypdf output without reordering.
+    """
+    if not isinstance(profile, ParserProfile):
+        raise ValueError("A parser profile is required")
+    reader = PdfReader(stream)
+    count = len(reader.pages)
+    if count != profile.physical_page_count or not _matches_pdf_identifier(reader, profile):
+        raise ValueError("PDF does not match the supported profile edition")
+    selected = _selected_pages(page_numbers, count)
 
     sections = tuple(_read_sections(reader, reader.outline))
     sections_by_page: dict[int, list[tuple[str, ...]]] = {}
     for section in sections:
         sections_by_page.setdefault(section.start_page, []).append(section.section_path)
-    if not any(
-        section.title == "References" and section.start_page == REFERENCES_START_PAGE
-        for section in sections
+    bookmark = profile.required_references_bookmark
+    if bookmark is not None and not any(
+        (section.title, section.start_page) == bookmark for section in sections
     ):
         raise ValueError("PDF references bookmark does not match the supported layout")
 
     pages = []
     active_path: tuple[str, ...] = ()
-    for page_number, page in enumerate(reader.pages, start=1):
+    review_reasons = dict(profile.page_review_reasons)
+    region_kinds = dict(profile.page_region_kinds)
+    legacy = profile == ADA_EASD_PROFILE
+    for page_number in range(1, count + 1):
         paths = [active_path] if active_path else []
         starts = sections_by_page.get(page_number, [])
         paths.extend(starts)
         if starts:
             active_path = starts[-1]
+        if selected is not None and page_number not in selected:
+            continue
 
         try:
-            text = page.extract_text() or ""
+            text = reader.pages[page_number - 1].extract_text() or ""
         except (PdfReadError, ValueError):
             text = ""
         text_length = sum(not char.isspace() for char in text)
         extraction_failed = text_length == 0
         reasons = ["reading_order_unverified"]
-        if reason := PAGE_REVIEW_REASONS.get(page_number):
+        if reason := review_reasons.get(page_number):
             reasons.append(reason)
         if extraction_failed:
             reasons.append("no_text_extracted")
 
-        if page_number >= REFERENCES_START_PAGE:
-            content_kind = "references"
-        elif page_number in PAGE_REVIEW_REASONS:
-            content_kind = "visual_review"
-        else:
-            content_kind = "body"
+        content_kind = profile.classify_page(page_number)
+        region_kind = region_kinds.get(page_number)
+        if content_kind == "references":
+            region_kind = "references"
+        elif region_kind is None:
+            region_kind = "unknown" if content_kind == "visual_review" else "body"
+        regions = describe_regions(text, region_kind)
+        if not legacy and content_kind == "body":
+            if profile.columns != 1:
+                reasons.append("multi_column_or_unknown_layout")
+            if any(region.kind != "body" for region in regions):
+                reasons.append("region_boundaries_unverified")
+            if len(reasons) > 1:
+                content_kind = "visual_review"
         pages.append(
             PdfPage(
                 page_number=page_number,
@@ -140,7 +225,12 @@ def _parse_pdf_stream(stream: BinaryIO) -> ParsedPdf:
                 section_paths=tuple(dict.fromkeys(paths)),
                 content_kind=content_kind,
                 review_reasons=tuple(reasons),
+                regions=regions,
             )
         )
 
-    return ParsedPdf(DOCUMENT_ID, DOI, tuple(pages), sections)
+    return ParsedPdf(
+        profile.document_id, profile.identifier if profile.identifier_kind == "doi" else None,
+        tuple(pages), sections, edition_id=profile.edition_id,
+        identifier_kind=profile.identifier_kind, identifier=profile.identifier,
+    )
