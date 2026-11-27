@@ -104,13 +104,15 @@ ADA/EASD 2026 합의문 Diabetologia 판본의 PDF 57쪽을 승인된 수집 경
 
 영어 질의 `Mediterranean`, `kidney`는 각각 1건을 반환했다. 인접 미승인 문단의 `ketogenic`, 무관 질의 `spaceship`, 한국어 질의 `지중해 식단`은 각각 0건이었다. 현재 BM25는 토큰 일치에 의존하므로 한국어 질의와 영어 원문을 의미로 연결하지 못한다. STEP 05-F-9에서 회귀 테스트 166개가 통과했다. 순위 품질과 다문헌 검색은 STEP 06에서 평가한다. [로드맵](../docs/ROADMAP.md#step-06-검색-품질-평가-순서)
 
-임베딩·벡터 검색, Gemma-RAG 연결, 생성 응답의 출처 검증, 의료 안전성 평가는 후속 범위다.
+실제 의료 문헌 임베딩, Gemma-RAG 연결, 생성 응답의 출처 검증, 의료 안전성 평가는 후속 범위다.
 
 ## 기존 LLM 연동 후보
 
 로컬 한영 용어 확장은 `KoreanMedicalSearch(ReviewedCorpus()).search(query)`에서 사용한다. 먼저 검수·권한이 확인된 문헌으로 코퍼스를 구축한다. `expand_korean_query()`의 `QueryPlan`은 원래 질의와 영어 확장 용어를 분리하고, BM25에는 두 값을 합친 질의를 전달한다. [승인 범위 검색 검증](evaluation/STEP_07_G_APPROVAL_PREP.md)
 
-후속 다국어·하이브리드 검색은 `ContextSearchBackend`의 검색 응답 계약을 사용한다. 의미 검색에는 원래 질의, BM25에는 확장 질의를 사용하도록 설계한다. 임베딩 대상은 별도 작업 권한을 검증한 코퍼스에 한정하고, 두 랭킹의 결과는 동일 승인 식별자로 결합한 뒤 문헌 철회와 필수 연관 근거를 다시 대조한다. 적용 조건과 연관 근거는 `ContextualSearchHit`에 보존한다.
+`HybridMedicalSearch(corpus, offline_embedder, minimum_similarity=...)`는 `ContextSearchBackend`와 같은 응답 계약을 사용한다. 검수된 코퍼스를 구축한 뒤 `rebuild_vectors()`로 CPU 인메모리 벡터 인덱스를 생성하고 `search(query, top_k=5)`로 검색한다. 의미 검색에는 원래 질의를, BM25에는 한영 확장 질의를 전달한다. 정확 코사인 검색과 BM25 후보 순위를 기본 상수 60인 RRF로 결합한다.
+
+벡터 후보는 모든 청크 원문 범위에 `EMBED` 권한이 별도로 검증된 경우에 한한다. 검색 시 권한 만료·철회, 코퍼스 교체 및 필수 연관 근거를 대조해 벡터 후보를 제거한다. `ContextualSearchHit`에 문헌·판본·페이지·오프셋과 의료적 적용 조건·연관 근거를 보존한다. 코퍼스 재구축 후 벡터를 사용하려면 `rebuild_vectors()`를 다시 호출한다. 인용 권한은 별도로 확인한다.
 
 
 1. [`llm_app/main.py`의 `chat()`](../llm_app/main.py#L495)에서 일반 문헌 질문을 분기해, 답변 생성 전에 근거를 검색한다. 근거가 부족한 경우의 처리를 서버에서 결정할 수 있어 초기 연동 후보로 적합하다.
@@ -120,7 +122,58 @@ ADA/EASD 2026 합의문 Diabetologia 판본의 PDF 57쪽을 승인된 수집 경
 ## 구현 단계의 도구 후보
 
 - PDF의 텍스트·메타데이터 추출에는 `pypdf`를 사용한다. [공식 문서](https://pypdf.readthedocs.io/en/stable/)
-- 벡터 방식을 채택하면 `sentence-transformers`(임베딩)와 `faiss-cpu`(인덱스)를 후보로 비교한다. Python·Windows 호환성, 모델 사용 조건 및 팀 배포 환경을 검증한 뒤 확정한다. [Sentence Transformers 문서](https://sbert.net/) · [Faiss 문서](https://faiss.ai/)
+- 벡터 인덱스는 Python 표준 라이브러리를 사용하며 전체 후보를 정확 비교한다. `LocalEmbedder`는 고정 차원의 `embed_query()`와 `embed_passage()`를 제공하는 오프라인 어댑터 계약이다. [E5 어댑터](retrieval/e5_embedder.py)는 승인된 로컬 스냅샷의 Safetensors 가중치만 불러오고 CPU에서 실행한다.
+
+| 다국어 모델 | 라이선스 | 벡터 차원 / 입력 한도 | 단일 가중치 파일 | FITIF 적용 판단 및 근거 |
+| --- | --- | --- | --- | --- |
+| multilingual-e5-small | MIT | 384 / 512 토큰 | 약 471 MB | CPU 첫 기준선 후보. 질의와 문서 각각에 `query: `, `passage: ` 접두사를 적용한다. [모델 카드](https://huggingface.co/intfloat/multilingual-e5-small) · [파일 목록](https://huggingface.co/intfloat/multilingual-e5-small/tree/main) |
+| multilingual-e5-base | MIT | 768 / 512 토큰 | 약 1.11 GB | 같은 E5 입력 계약으로 CPU 메모리 여유가 있거나 GPU가 확보되면 검색 품질을 비교한다. [모델 카드](https://huggingface.co/intfloat/multilingual-e5-base) · [파일 목록](https://huggingface.co/intfloat/multilingual-e5-base/tree/main) |
+| BGE-M3 | MIT | 1,024 / 8,192 토큰 | 약 2.27 GB | 긴 입력과 dense·sparse·multi-vector 비교 후보. 현재 인터페이스에는 dense 벡터를 연결할 수 있다. GPU 확보 후 긴 입력과 배치를 평가한다. [모델 카드](https://huggingface.co/BAAI/bge-m3) · [파일 목록](https://huggingface.co/BAAI/bge-m3/tree/main) |
+
+가중치 파일 크기는 디스크 기준이다. CPU 최대 RAM, 쿼리 지연, 문헌 토큰 잘림, 한국어·영어 검색 품질은 모델과 실행 환경을 확정한 뒤 실측한다. 모델 및 문헌 이용권한은 별도로 확인한다. STEP 08-A는 대체 임베더와 합성 데이터로 한영 검색 경로 및 권한 통제를 확인했으며 의료 RAG 회귀 테스트 241개가 통과했다.
+
+### STEP 08-B 합성 검색 평가
+
+모델 후보를 `intfloat/multilingual-e5-small`로 선정하고 승인 요청용 리비전을 `614241f622f53c4eeff9890bdc4f31cfecc418b3`로 고정했다. 필요한 Safetensors·토크나이저·설정 파일은 표시 용량 기준 약 0.49 GB다. CPU PyTorch·Transformers·Safetensors 및 전이 의존성 공간은 별도이며, 가중치 용량만으로 최대 RAM을 예측할 수 없다. 승인 후 해당 리비전의 파일과 체크섬을 확인한 스냅샷을 Git 제외 경로의 별도 폴더에 배치한다. 어댑터는 파일의 존재를 확인하며 리비전의 진위는 설치 시 확인한다. [고정 리비전 파일 목록](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3) · [PyTorch CPU 설치 안내](https://pytorch.org/get-started/locally/)
+
+`E5SmallEmbedder`는 질의·문서 접두어, 어텐션 마스크 기반 평균 풀링, L2 정규화와 문서 배치 인코딩을 지원한다. 512토큰에는 접두어와 특수 토큰도 포함된다. 검색 경로에서 한도를 넘는 입력은 거부한다. 배치 API에서 잘림을 명시적으로 허용하면 원래 토큰 수와 잘림 여부를 함께 반환한다.
+
+[평가 도구](evaluation/search_benchmark.py)는 앱 사용 안내 합성 문서 24개와 한영 질의 56개를 사용한다. 질의 중 무관 질의는 8개다. 전체·언어별 Recall@K, MRR, nDCG@K와 무관 질의의 오검색률을 보고한다. MRR은 반환 가능한 전체 순위를 대상으로 한다. 모델 로딩·벡터 구축 시간, 질의 p50·p95 지연, 모델 라이브러리까지 포함한 프로세스 최대 RSS를 기록한다.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m medical_rag.evaluation.search_benchmark --k 5
+```
+
+모델 다운로드·실행 및 CPU 의존성 설치 승인 후 같은 명령에 `--model-dir <승인된-로컬-스냅샷>`을 지정하면 세 검색 방식을 비교한다. 기본 코사인 하한 0.8은 평가 시작값이다. 합성 질의의 오검색과 누락을 비교해 조정한다.
+
+BM25 기준선은 Recall@5 0.396, MRR 0.666, nDCG@5 0.434이며 무관 질의 8개 중 5개에서 결과를 반환했다. STEP 08-B에서 합성·회귀 테스트 249개가 통과했다.
+
+### STEP 08-C 실제 모델 평가 재현
+
+승인된 로컬 스냅샷과 CPU 패키지를 설치한 상태에서 다음 명령을 사용한다. 오프라인 통합 테스트는 `FITIF_APPROVED_E5_TEST_DIR`로 명시적으로 실행하며, 기본 회귀 테스트에서는 모델 파일이 필요하지 않다. 벤치마크는 Recall@1·3·5, MRR, nDCG@5와 전체·언어별 무관 질의 반환 비율을 출력한다. 각 관련 질의에는 정답 2개가 있어 Recall@1의 상한은 0.5다.
+
+```powershell
+$model = 'ai_artifacts/models/multilingual-e5-small/614241f622f53c4eeff9890bdc4f31cfecc418b3'
+$env:HF_HOME = Join-Path (Get-Location) 'ai_artifacts/cache/huggingface'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:HF_HUB_DISABLE_TELEMETRY = '1'
+$env:FITIF_APPROVED_E5_TEST_DIR = $model
+.\.venv\Scripts\python.exe -B -m medical_rag.evaluation.search_benchmark --model-dir $model --cpu-threads 4 --batch-size 8 --k 5
+.\.venv\Scripts\python.exe -B -m unittest discover -s medical_rag/tests -p 'test_*.py'
+```
+
+합성 평가에서 Recall@5는 BM25 0.396, E5 0.750, RRF 0.750이었다. 무관 질의 반환은 각각 5/8, 5/8, 7/8이었다. 오프라인 통합 테스트를 포함해 250개가 통과했다. 언어별 점수·자원 사용량·가중치 탐색은 [STEP 08-C 결과](evaluation/STEP_08_C_RESULTS.md)에 기록했다.
+
+### STEP 08-D 독립 검증 및 생성용 검색 응답
+
+E5-small을 유지했다. 고정 정책은 코사인 하한 0.82, 동등 가중치 RRF, BM25 단독 후보 차단이다. 가상 한영 검증에서 정답이 없는 12건 중 6건에 후보를 반환했으며, 모두 적용 문맥이 다른 근거였다. 검색 점수만 사용하는 서비스 적용은 보류한다. [독립 평가 및 커밋 후보](evaluation/STEP_08_D_RESULTS.md)
+
+`search_for_generation(clauses, policy=INITIAL_E5_POLICY, is_applicable=...)`은 호출자가 분리한 질문 절과 적용 가능성 판정을 받는다. 어느 한 절이라도 유효하고 적용 가능한 근거가 없으면 `insufficient_evidence`와 빈 `hits`를 반환한다. Gemma 연동 시 이 상태에서는 후보 문헌을 프롬프트에 넣지 않는다. 독립 평가 재현에는 위 환경에서 `python -B -m medical_rag.evaluation.evidence_benchmark validate --model-dir <승인된-로컬-스냅샷>`을 사용한다. 실제 E5 검증을 포함한 257개 회귀 테스트가 통과했다.
+
+### STEP 08-E 의료 근거 적용 가능성
+
+`search_for_patient(questions, patient, policy=INITIAL_E5_POLICY)`는 각 질문 절의 목적과 명시적인 `PatientContext`를 받는다. 검수된 `MedicalContext.applicability`의 조건과 후보·필수 연관 근거를 대조해 `applicable`, `incompatible`, `unknown`을 구분한다. 필수 입력이 누락돼 근거를 반환할 수 없으면 `insufficient_evidence`, 빈 `hits`, 필요한 필드 코드를 돌려준다. 미확인 조건이나 자유 서술만 있는 근거는 적용 가능성을 확정할 수 없다. 기존 RRF 설정에서 문맥 불일치 회귀 6건을 모두 차단했고 총 264개 테스트가 통과했다. [실측과 커밋 대상](evaluation/STEP_08_E_RESULTS.md)
 
 ## 문헌 및 데이터 보호
 

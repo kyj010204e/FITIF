@@ -152,15 +152,38 @@ class ReviewedCorpus:
         snapshot = self._snapshot
         if snapshot is None:
             return ()
-        hits = tuple(
-            ContextualSearchHit(
-                hit.score, hit.chunk, hit.chunk.medical_context,
-                tuple(snapshot[1][key].chunk for key in snapshot[2][hit.chunk.chunk_id]),
-            )
-            for hit in snapshot[0].search(query, top_k=top_k)
-        )
+        ranked = snapshot[0].search(query, top_k=top_k)
+        if self._snapshot is not snapshot:
+            return ()
+        return self._materialize(snapshot, ((hit.chunk.chunk_id, hit.score) for hit in ranked), top_k)
+
+    def embedding_candidates(self) -> tuple[Chunk, ...]:
+        """Return currently searchable chunks with independently verified embedding rights."""
         self._remove_expired()
-        return hits if self._snapshot is snapshot else ()
+        snapshot = self._snapshot
+        if snapshot is None:
+            return ()
+        return tuple(record.chunk for record in snapshot[1].values() if record.embedding_allowed)
+
+    def resolve_ranking(self, ranked: Iterable[tuple[str, float]], top_k: int) -> tuple[ContextualSearchHit, ...]:
+        """Resolve IDs to live context and dependencies from the approved snapshot."""
+        self._remove_expired()
+        snapshot = self._snapshot
+        return self._materialize(snapshot, ranked, top_k) if snapshot is not None else ()
+
+    def _materialize(self, snapshot, ranked, top_k: int) -> tuple[ContextualSearchHit, ...]:
+        _, records, related = snapshot
+        hits = []
+        for key, score in ranked:
+            if len(hits) >= top_k:
+                break
+            if key in records:
+                chunk = records[key].chunk
+                hits.append(ContextualSearchHit(
+                    score, chunk, chunk.medical_context, tuple(records[ref].chunk for ref in related[key]),
+                ))
+        self._remove_expired()
+        return tuple(hits) if self._snapshot is snapshot else ()
 
     def approval_for(self, chunk_id: str) -> ChunkApproval | None:
         self._remove_expired()

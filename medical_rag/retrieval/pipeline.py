@@ -34,6 +34,7 @@ class ChunkApproval:
         UsageOperation.CHUNK_LOCAL, UsageOperation.SEARCH_BM25_LOCAL,
     )
     complete_review_range: bool = True
+    embedding_allowed: bool = False
 
 
 def _verify_chunk(
@@ -191,8 +192,17 @@ class ReviewedSearchPipeline:
                     return
                 if not can_search:
                     continue
+                can_embed = any(
+                    UsageOperation.EMBED in grant.allowed_operations for grant in permission.ranges
+                ) and all(
+                    allows(UsageOperation.EMBED, span.pdf_page, TextRange(span.start, span.end))
+                    for span in chunk.source_ranges
+                )
+                if generation != self._generation:
+                    return
                 approvals[chunk.chunk_id] = ChunkApproval(
                     chunk, permission, tuple((span, review) for span in chunk.source_ranges), bounds,
+                    embedding_allowed=can_embed,
                 )
                 searchable_ids.append(chunk.chunk_id)
             if len(searchable_ids) != len(chunks):

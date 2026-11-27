@@ -17,7 +17,7 @@
 
 원본·색인 공개 배포나 외부 API 전송은 이번 요청에 포함하지 않습니다. 모델 학습·파인튜닝은 현 단계의 수행 계획에 포함하지 않으며 별도 허가 요건을 확인하려 합니다. 허용 판본·범위, 표·그림 또는 제3자 자료 예외, 인용 표기, 보관 기간, 접근 인원 제한과 요청 절차를 안내해 주시면 감사하겠습니다.
 
-감사합니다.  
+감사합니다.<br>
 [담당자 / 대학·학과 / 회신 이메일]
 
 ## American Diabetes Association
@@ -39,5 +39,5 @@ Could you specify the permission and conditions for each of the following?
 
 Public distribution of the corpus or index and transfer to external APIs are outside the proposed workflow. We are seeking guidance on training permissions separately and have no current plan to train on the articles. Please indicate applicable licensing terms, third-party exclusions, retention or access restrictions, citation requirements, and any required application or agreement.
 
-Thank you,  
+Thank you,<br>
 [Name / university / reply email]
