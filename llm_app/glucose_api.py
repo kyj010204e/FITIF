@@ -22,15 +22,19 @@ FITIF A파트 혈당 조회 API 연동 모듈
 import json
 import os
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request
 from urllib.error import HTTPError, URLError
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from backend.local_http import local_opener, loopback_base
 
 
 # 한국 표준시: UTC+9
-KST = ZoneInfo("Asia/Seoul")
+try:
+    KST = ZoneInfo("Asia/Seoul")
+except ZoneInfoNotFoundError:
+    KST = timezone(timedelta(hours=9), "KST")
 
 # 5090 서버에서 접근하는 A파트 FastAPI 주소
 HEALTH_API_URL = os.environ.get(
@@ -77,7 +81,9 @@ def convert_to_kst(iso_datetime: str) -> str:
 
 def fetch_glucose_from_api(
     member_id: int,
-    limit: int = 3
+    limit: int = 3,
+    *,
+    bearer_token: str,
 ) -> dict:
     """
     A파트 FastAPI에서 CGM 혈당 기록을 조회한다.
@@ -106,9 +112,8 @@ def fetch_glucose_from_api(
             원본 UTC 및 한국시간을 모두 포함한다.
 
     보안:
-        member_id는 호출자가 전달한 값을 사용한다.
-        실제 운영에서는 로그인한 사용자의 ID를
-        서버가 검증하여 전달해야 한다.
+        조회 대상은 API 서버가 Bearer 토큰에서 결정한다.
+        호출자가 확인한 회원 ID는 응답의 일치 여부를 검증하는 데 사용한다.
     """
 
     # ---------------------------------------------
@@ -137,21 +142,19 @@ def fetch_glucose_from_api(
     # 2. A파트 FastAPI 요청 URL 생성
     # ---------------------------------------------
 
-    params = urlencode({
-        "member_id": member_id,
-        "limit": limit
-    })
+    if not isinstance(bearer_token, str) or not bearer_token or any(c.isspace() for c in bearer_token):
+        raise ValueError("A verified caller bearer token is required")
 
-    url = (
-        f"{HEALTH_API_URL}/api/cgm/readings?{params}"
-    )
+    params = urlencode({"limit": limit})
+    url = f"{loopback_base(HEALTH_API_URL)}/api/cgm/readings?{params}"
+    request = Request(url, headers={"Authorization": f"Bearer {bearer_token}"})
 
     # ---------------------------------------------
     # 3. HTTP 요청 및 JSON 응답 수신
     # ---------------------------------------------
 
     try:
-        with urlopen(url, timeout=10) as response:
+        with local_opener.open(request, timeout=10) as response:
             data = json.load(response)
 
     except (HTTPError, URLError, TimeoutError) as exc:
@@ -169,6 +172,8 @@ def fetch_glucose_from_api(
         raise RuntimeError(
             "혈당 API 응답이 객체 형식이 아닙니다."
         )
+    if type(data.get("member_id")) is not int or data["member_id"] != member_id:
+        raise RuntimeError("혈당 API 응답의 회원이 인증 문맥과 일치하지 않습니다.")
 
     readings = data.get("readings")
 

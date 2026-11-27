@@ -1,12 +1,21 @@
 """Reviewer-supplied medical applicability and exact companion evidence."""
 
 from dataclasses import dataclass, fields
+from enum import StrEnum
 import re
 
 
 FACT_DOMAINS = frozenset({"comorbidities", "treatment", "contraindications", "study_population", "limitations"})
 DIABETES_TYPES = frozenset({"type_1", "type_2", "gestational", "other", "none"})
 _CODE = re.compile(r"[a-z][a-z0-9_]*")
+
+
+class EvidenceRole(StrEnum):
+    DIRECT_RECOMMENDATION = "direct_recommendation"
+    STUDY_RESULT = "study_result"
+    SUPPORTING = "supporting"
+    METHODOLOGY = "methodology"
+    LIMITATION = "limitation"
 
 
 def valid_code(value: object) -> bool:
@@ -71,15 +80,31 @@ class MedicalContext:
     limitations: tuple[str, ...] = ()
     evidence_grade: tuple[str, ...] = ()
     applicability: ApplicabilityRules | None = None
+    evidence_role: EvidenceRole | None = None
+    supplemental_intents: frozenset[str] = frozenset()
+
+    def supports_primary_answer(self, intent: str | None) -> bool:
+        """A reviewed companion may contribute context without satisfying a clause."""
+        return (
+            self.is_valid() and (intent is None or valid_code(intent))
+            and intent not in self.supplemental_intents
+            and self.evidence_role not in (EvidenceRole.SUPPORTING, EvidenceRole.LIMITATION)
+        )
 
     def is_valid(self) -> bool:
         return all(
             isinstance(values, tuple)
             and all(isinstance(value, str) and value.strip() for value in values)
-            for values in (getattr(self, field.name) for field in fields(self) if field.name != "applicability")
+            for values in (getattr(self, field.name) for field in fields(self)
+                           if field.name not in {"applicability", "evidence_role", "supplemental_intents"})
         ) and (
             self.applicability is None
             or isinstance(self.applicability, ApplicabilityRules) and self.applicability.is_valid()
+        ) and (
+            (self.evidence_role is None or isinstance(self.evidence_role, EvidenceRole))
+            and isinstance(self.supplemental_intents, frozenset)
+            and (not self.supplemental_intents or self.applicability is not None
+                 and self.supplemental_intents <= self.applicability.intents)
         )
 
 

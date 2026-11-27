@@ -14,17 +14,18 @@ FITIF Health Data API
 
 주의:
     현재는 과거 CGM 데이터를 사용하는 개발용 API다.
-    사용자 인증이 없으므로 외부에 공개해서는 안 된다.
+    현재 회원의 인증된 세션에서만 조회할 수 있다.
 """
 
 from datetime import datetime
 
 import psycopg2
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 
 # backend 패키지의 DB 연결 함수
 from .database import get_connection
-from .routers.auth import router as auth_router
+from .routers.auth import get_current_member, router as auth_router
+from .routers.gemma_chat import router as gemma_chat_router
 
 
 # ==============================================
@@ -37,6 +38,7 @@ app = FastAPI(
     version="0.1.0"
 )
 app.include_router(auth_router)
+app.include_router(gemma_chat_router)
 
 
 # ==============================================
@@ -75,8 +77,9 @@ def health_check():
 
 @app.get("/api/cgm/readings")
 def get_cgm_readings(
-    member_id: int = Query(
-        ...,
+    member: dict = Depends(get_current_member),
+    member_id: int | None = Query(
+        None,
         ge=1,
         description="혈당 기록을 조회할 사용자 ID"
     ),
@@ -100,7 +103,7 @@ def get_cgm_readings(
 
     매개변수:
         member_id:
-            조회할 사용자 ID. 현재는 개발용으로 전달한다.
+            기존 호출과의 호환을 위한 선택값. 인증 회원과 일치해야 한다.
 
         start_at:
             조회 시작 시각. 해당 시각을 포함한다.
@@ -118,6 +121,10 @@ def get_cgm_readings(
         count는 전체 기간의 데이터 수가 아니라
         이번 요청에서 반환된 레코드 수다.
     """
+    verified_id = member["member_id"]
+    if member_id is not None and member_id != verified_id:
+        raise HTTPException(status_code=403, detail="다른 회원의 혈당 기록은 조회할 수 없습니다.")
+    member_id = verified_id
 
     # ------------------------------------------
     # 3-1. 날짜 입력 검증

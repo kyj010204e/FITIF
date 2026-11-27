@@ -14,6 +14,7 @@ class PatientContext:
     diabetes_type: str | None = None
     # A fact explicitly marked absent differs from an omitted or unmeasured fact.
     facts: tuple[ContextRequirement, ...] = ()
+    age_bounds: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,11 @@ def assess_applicability(
             not isinstance(patient.diabetes_type, str) or patient.diabetes_type not in DIABETES_TYPES
         ))
         or not isinstance(patient.facts, tuple)
+        or (patient.age_bounds is not None and (
+            patient.age is not None or not isinstance(patient.age_bounds, tuple)
+            or len(patient.age_bounds) != 2 or not all(valid_age(age) for age in patient.age_bounds)
+            or patient.age_bounds[0] > patient.age_bounds[1]
+        ))
     ):
         return ApplicabilityDecision("unknown", reason="invalid_patient_context")
 
@@ -58,13 +64,19 @@ def assess_applicability(
 
     missing = []
     if rules.min_age is not None or rules.max_age is not None:
-        if patient.age is None:
+        bounds = (patient.age, patient.age) if patient.age is not None else patient.age_bounds
+        if bounds is None:
             missing.append("age")
         elif (
-            (rules.min_age is not None and patient.age < rules.min_age)
-            or (rules.max_age is not None and patient.age > rules.max_age)
+            (rules.min_age is not None and bounds[1] < rules.min_age)
+            or (rules.max_age is not None and bounds[0] > rules.max_age)
         ):
             return ApplicabilityDecision("incompatible", reason="age")
+        elif (
+            (rules.min_age is not None and bounds[0] < rules.min_age)
+            or (rules.max_age is not None and bounds[1] > rules.max_age)
+        ):
+            missing.append("age")
 
     if rules.diabetes_types:
         if patient.diabetes_type is None:

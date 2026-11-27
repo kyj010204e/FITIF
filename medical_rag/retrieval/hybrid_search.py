@@ -180,6 +180,8 @@ class HybridMedicalSearch:
         supported = set()
 
         def applicable(clause, hit):
+            if not hit.medical_context.supports_primary_answer(intents[clause]):
+                return False
             scopes = (hit.medical_context, *(chunk.medical_context for chunk in hit.related_evidence))
             decisions = tuple(assess_applicability(patient, scope, intents[clause]) for scope in scopes)
             if any(decision.status == "incompatible" for decision in decisions):

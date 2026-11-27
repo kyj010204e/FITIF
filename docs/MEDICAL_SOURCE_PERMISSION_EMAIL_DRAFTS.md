@@ -41,3 +41,6 @@ Public distribution of the corpus or index and transfer to external APIs are out
 
 Thank you,<br>
 [Name / university / reply email]
+## 발송 상태 기록
+
+STEP 09-A 담당자 전달 기준으로 대한당뇨병학회와 ADA에 이용허락 요청을 발송했으며 공식 회신을 기다리고 있다. 발송 일자와 기관 증빙은 미확인이다. 두 요청 모두 처리 승인을 부여하지 않는다. [문헌별 검토표](../medical_rag/evaluation/STEP_09_A_BATCH_PLAN.md)
