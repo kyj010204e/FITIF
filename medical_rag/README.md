@@ -108,6 +108,11 @@ ADA/EASD 2026 합의문 Diabetologia 판본의 PDF 57쪽을 승인된 수집 경
 
 ## 기존 LLM 연동 후보
 
+로컬 한영 용어 확장은 `KoreanMedicalSearch(ReviewedCorpus()).search(query)`에서 사용한다. 먼저 검수·권한이 확인된 문헌으로 코퍼스를 구축한다. `expand_korean_query()`의 `QueryPlan`은 원래 질의와 영어 확장 용어를 분리하고, BM25에는 두 값을 합친 질의를 전달한다. [승인 범위 검색 검증](evaluation/STEP_07_G_APPROVAL_PREP.md)
+
+후속 다국어·하이브리드 검색은 `ContextSearchBackend`의 검색 응답 계약을 사용한다. 의미 검색에는 원래 질의, BM25에는 확장 질의를 사용하도록 설계한다. 임베딩 대상은 별도 작업 권한을 검증한 코퍼스에 한정하고, 두 랭킹의 결과는 동일 승인 식별자로 결합한 뒤 문헌 철회와 필수 연관 근거를 다시 대조한다. 적용 조건과 연관 근거는 `ContextualSearchHit`에 보존한다.
+
+
 1. [`llm_app/main.py`의 `chat()`](../llm_app/main.py#L495)에서 일반 문헌 질문을 분기해, 답변 생성 전에 근거를 검색한다. 근거가 부족한 경우의 처리를 서버에서 결정할 수 있어 초기 연동 후보로 적합하다.
 2. 도구 호출로 연동할 경우 같은 파일의 `TOOLS`와 [`run_tool()`](../llm_app/main.py#L270)에서 별도 문헌 검색 도구를 검토한다. 현재 디스패처는 환자 도구에 회원 ID를 넘기므로 문헌 도구에는 독립적인 입력 계약을 사용한다. 최종 답변 전에 `tool` 메시지로 근거를 전달할 수 있다.
 3. 프런트엔드에 근거를 표시하려면 같은 파일의 [`ChatResponse`](../llm_app/main.py#L243)에 문헌 ID·버전·원문 위치를 담는 응답 필드를 팀과 합의한다. 기존 `glucose_api.py` 및 `patient_tools.py`는 환자별 조회 경로로 구분하고, 연동 전에 해당 경로의 접근 통제를 검토한다.

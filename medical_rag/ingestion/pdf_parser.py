@@ -5,6 +5,7 @@ content, determine reading order, or authorize embedding.
 """
 
 import re
+from hashlib import file_digest
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,7 +23,7 @@ from .parser_profiles import (
     REFERENCES_START_PAGE as REFERENCES_START_PAGE,
     ParserProfile,
 )
-from .pdf_layout import PdfRegion, describe_regions
+from .pdf_layout import LayoutPreview, PdfRegion, build_layout_preview, describe_regions
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class PdfPage:
     printed_page_number: int | None = field(default=None, init=False)
     embedding_approved: bool = field(default=False, init=False)
     regions: tuple[PdfRegion, ...] = field(default=(), compare=False)
+    layout_preview: LayoutPreview | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -126,7 +128,7 @@ def _normalize_identifier(value: object, kind: str) -> str | None:
     return None
 
 
-def _matches_pdf_identifier(reader: PdfReader, profile: ParserProfile) -> bool:
+def _matches_pdf_identifier(reader: PdfReader, profile: ParserProfile, *, source_pinned: bool) -> bool:
     xmp = reader.xmp_metadata
     identifier = xmp.dc_identifier if xmp else None
     if profile == ADA_EASD_PROFILE:
@@ -145,7 +147,9 @@ def _matches_pdf_identifier(reader: PdfReader, profile: ParserProfile) -> bool:
         typed = metadata.get("/ISBN")
     supplied = [value for value in (identifier, typed) if value is not None]
     expected = _normalize_identifier(profile.identifier, profile.identifier_kind)
-    return expected is not None and bool(supplied) and all(
+    return expected is not None and (bool(supplied) or (
+        source_pinned and profile.identifier_kind in {"electronic_isbn", "print_isbn"}
+    )) and all(
         _normalize_identifier(value, profile.identifier_kind) == expected for value in supplied
     )
 
@@ -160,9 +164,18 @@ def parse_pdf_stream(
     """
     if not isinstance(profile, ParserProfile):
         raise ValueError("A parser profile is required")
+    source_pinned = profile.verified_source_sha256 is not None
+    if source_pinned:
+        stream.seek(0)
+        digest = file_digest(stream, "sha256").hexdigest()
+        stream.seek(0)
+        if digest != profile.verified_source_sha256:
+            raise ValueError("PDF does not match the verified profile bytes")
     reader = PdfReader(stream)
     count = len(reader.pages)
-    if count != profile.physical_page_count or not _matches_pdf_identifier(reader, profile):
+    if count != profile.physical_page_count or not _matches_pdf_identifier(
+        reader, profile, source_pinned=source_pinned,
+    ):
         raise ValueError("PDF does not match the supported profile edition")
     selected = _selected_pages(page_numbers, count)
 
@@ -216,6 +229,16 @@ def parse_pdf_stream(
                 reasons.append("region_boundaries_unverified")
             if len(reasons) > 1:
                 content_kind = "visual_review"
+        preview = None
+        if profile.layout_preview and not extraction_failed:
+            try:
+                layout_text = reader.pages[page_number - 1].extract_text(
+                    extraction_mode="layout", layout_mode_space_vertically=False,
+                )
+            except (PdfReadError, ValueError):
+                layout_text = ""
+            if layout_text.strip():
+                preview = build_layout_preview(text, layout_text, region_kind)
         pages.append(
             PdfPage(
                 page_number=page_number,
@@ -226,6 +249,7 @@ def parse_pdf_stream(
                 content_kind=content_kind,
                 review_reasons=tuple(reasons),
                 regions=regions,
+                layout_preview=preview,
             )
         )
 

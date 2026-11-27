@@ -7,6 +7,8 @@ from dataclasses import dataclass, field, replace
 from itertools import groupby
 from typing import Iterable, Mapping, Sequence
 
+from .medical_context import MedicalContext
+
 
 _MIN_CHUNK_TOKENS = 400
 _MAX_CHUNK_TOKENS = 600
@@ -17,11 +19,18 @@ _SENTENCE_BREAK = re.compile(r"(?<=[.!?。！？])\s+")
 
 
 @dataclass(frozen=True)
+class IsbnEdition:
+    edition_id: str
+    identifier_kind: str
+    identifier: str
+
+
+@dataclass(frozen=True)
 class TextBlock:
     """A reviewed slice of a PDF page, with optional page-relative bounds."""
 
     document_id: str
-    doi: str
+    doi: str | None
     version: str
     section_path: tuple[str, ...]
     pdf_page: int
@@ -30,6 +39,9 @@ class TextBlock:
     content_kind: str = "body"
     source_start: int | None = None
     source_end: int | None = None
+    isbn_edition: IsbnEdition | None = None
+    application_conditions: tuple[str, ...] = ()
+    medical_context: MedicalContext = field(default_factory=MedicalContext)
 
 
 @dataclass(frozen=True)
@@ -47,7 +59,7 @@ class SourceRange:
 class Chunk:
     chunk_id: str
     document_id: str
-    doi: str
+    doi: str | None
     version: str
     section_path: tuple[str, ...]
     pdf_page_start: int
@@ -56,6 +68,9 @@ class Chunk:
     token_count_estimated: int
     source_ranges: tuple[SourceRange, ...] = ()
     source_offsets_known: bool = False
+    isbn_edition: IsbnEdition | None = None
+    application_conditions: tuple[str, ...] = ()
+    medical_context: MedicalContext = field(default_factory=MedicalContext)
 
     def matches_source(self, page_texts: Mapping[int, str]) -> bool:
         """Check copied spans against unnormalized PDF page text.
@@ -169,8 +184,9 @@ def _render_window(window: Sequence[_TextUnit]) -> tuple[str, tuple[SourceRange,
     return "".join(parts), tuple(ranges)
 
 
-def _section_key(block: TextBlock) -> tuple[str, str, str, tuple[str, ...]]:
-    return block.document_id, block.doi, block.version, block.section_path
+def _section_key(block: TextBlock) -> tuple:
+    return (block.document_id, block.doi, block.version, block.section_path,
+            block.isbn_edition, block.application_conditions, block.medical_context)
 
 
 def chunk_text(blocks: Iterable[TextBlock]) -> tuple[Chunk, ...]:
@@ -187,7 +203,7 @@ def chunk_text(blocks: Iterable[TextBlock]) -> tuple[Chunk, ...]:
     the corresponding offsets unknown, even when other ranges can be mapped.
     """
     chunks: list[Chunk] = []
-    for (document_id, doi, version, section_path), group in groupby(blocks, _section_key):
+    for (document_id, doi, version, section_path, isbn_edition, conditions, context), group in groupby(blocks, _section_key):
         units: list[_TextUnit] = []
         for block in group:
             if block.content_kind != "body":
@@ -222,6 +238,10 @@ def chunk_text(blocks: Iterable[TextBlock]) -> tuple[Chunk, ...]:
                     (span.pdf_page, span.start, span.end, span.chunk_start, span.chunk_end)
                     for span in source_ranges
                 ])
+            if isbn_edition is not None:
+                identity_parts.append([
+                    isbn_edition.edition_id, isbn_edition.identifier_kind, isbn_edition.identifier,
+                ])
             identity = json.dumps(identity_parts, ensure_ascii=False)
             chunks.append(
                 Chunk(
@@ -236,6 +256,9 @@ def chunk_text(blocks: Iterable[TextBlock]) -> tuple[Chunk, ...]:
                     token_count_estimated=count,
                     source_ranges=source_ranges,
                     source_offsets_known=all(unit.source_base is not None for unit in window),
+                    isbn_edition=isbn_edition,
+                    application_conditions=conditions,
+                    medical_context=context,
                 )
             )
             if end == len(units):

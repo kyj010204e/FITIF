@@ -2,6 +2,7 @@
 
 import unittest
 from dataclasses import replace
+from hashlib import sha256
 from io import BytesIO
 from unittest.mock import patch
 
@@ -88,6 +89,31 @@ class ProfilePdfParserTests(unittest.TestCase):
         self.assertEqual(result.identifier, "978-1-4028-9462-6")
         self.assertEqual(result.pages[0].text, "\ud55c\uae00")
 
+    def test_missing_isbn_requires_the_exact_verified_snapshot(self):
+        stream = _pdf(_FIRST)
+        profile = replace(self.profile, identifier_kind="electronic_isbn",
+                          identifier="978-1-4028-9462-6", physical_page_count=1,
+                          verified_source_sha256=sha256(stream.getvalue()).hexdigest())
+        result = parse_pdf_stream(stream, profile=profile)
+        self.assertEqual(result.identifier, profile.identifier)
+        for invalid_stream, settings in (
+            (_pdf(_SECOND), profile),
+            (_pdf(_FIRST), replace(profile, verified_source_sha256=None)),
+        ):
+            with patch.object(PageObject, "extract_text") as extract, self.assertRaises(ValueError):
+                parse_pdf_stream(invalid_stream, profile=settings)
+            extract.assert_not_called()
+
+    def test_pinned_bytes_do_not_override_a_conflicting_embedded_isbn(self):
+        stream = _pdf(_FIRST, metadata={"/ElectronicISBN": "9789240076648"})
+        profile = replace(self.profile, identifier_kind="electronic_isbn",
+                          identifier="978-1-4028-9462-6", physical_page_count=1,
+                          verified_source_sha256=sha256(stream.getvalue()).hexdigest())
+        with patch.object(PageObject, "extract_text") as extract:
+            with self.assertRaises(ValueError):
+                parse_pdf_stream(stream, profile=profile)
+            extract.assert_not_called()
+
     def test_selected_pages_skip_text_extraction_and_keep_prior_section(self):
         stream = _pdf(_FIRST, _SECOND, _THIRD, xmp_id=self.profile.identifier,
                       bookmarks=(("Earlier section", 1),))
@@ -104,6 +130,27 @@ class ProfilePdfParserTests(unittest.TestCase):
         self.assertEqual(extracted, ["Second page", "Third page"])
         self.assertEqual([p.page_number for p in result.pages], [2, 3])
         self.assertEqual(result.pages[0].section_paths, (("Earlier section",),))
+
+    def test_layout_preview_uses_only_selected_pages_and_preserves_raw_text(self):
+        profile = replace(self.profile, layout_preview=True)
+        original = PageObject.extract_text
+        extracted = []
+
+        def observe(page, **kwargs):
+            text = original(page, **kwargs)
+            extracted.append((page.page_number, kwargs.get("extraction_mode")))
+            return text
+
+        with patch.object(PageObject, "extract_text", new=observe):
+            result = parse_pdf_stream(
+                _pdf(_FIRST, _SECOND, _THIRD, xmp_id=profile.identifier),
+                profile=profile, page_numbers=(2,),
+            )
+        self.assertEqual(extracted, [(1, None), (1, "layout")])
+        page, = result.pages
+        self.assertEqual(page.text, "Second page")
+        self.assertEqual(page.layout_preview.text, "Second page")
+        self.assertFalse(result.reading_order_verified)
 
     def test_invalid_entire_selection_is_rejected_before_extracting(self):
         for selection in ((1, 4), (1, 1), (), (1, True), (1, 2.0), "12", b"12"):

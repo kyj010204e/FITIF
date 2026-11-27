@@ -15,4 +15,14 @@
 
 ## 보류
 
+STEP 07-H에서 WHO W23-01과 기존 ADA/EASD 5개를 사용해 실제 두 문헌의 메모리 검색을 검증했다. ADA/EASD 추가 6개는 각각 적용 조건과 이용권한을 담당자가 확정한 뒤 등록한다. [STEP 07 커밋 준비](STEP_07_COMMIT_PREP.md)
+
+STEP 07-G에서 W23-01을 최종 작업별 승인 요청 우선 후보로 확인했다. WHO 나머지 범위는 혼합 영역·새 해시 또는 적용 조건 보완 후 승인 검토한다. 현재 한영 용어 확장의 실문헌 검증은 기존 승인 문단 5개에 한정한다. [승인 준비와 검색 결과](../medical_rag/evaluation/STEP_07_G_APPROVAL_PREP.md)
+
+STEP 07-F에서는 WHO 레이아웃 미리보기와 연관 근거 차단을 검증했다. 표시 결과를 실제 승인에 사용하려면 새 해시·매핑과 페이지 전체 읽기 순서를 담당자가 재검수해야 한다. 신규 인덱싱 전 우선 후보 W23-01의 작업별 권한을 확인한다. [19개 재평가](../medical_rag/evaluation/STEP_07_F_REEVALUATION.md)
+
+STEP 07-D에서 ISBN 출처, 혼합 페이지 검수 범위, 다중 문헌 BM25를 합성 데이터로 검증했다. 실제 등록에는 WHO의 페이지 읽기 순서·본문 범위 확정, WHO와 ADA/EASD 신규 범위의 작업별 승인, 적용 조건 보존 검증이 남았다. 기존 ADA/EASD 승인 문단 5개를 유지하고 일반 혈압 권고 근거를 별도로 확보한다. [일괄 검수표](../medical_rag/evaluation/STEP_07_D_REVIEW_BATCH.md)
+
+STEP 07-B에서 기존 범위와 A·B·G·H를 메모리에 등록해 청크 5개를 검증했다. 후속 과제는 신규·조건부 후보의 최종 검수와 작업별 승인, 영어·한국어 평가 세트, WHO 추출 승인, 대한당뇨병학회와 ADA의 이용허락이다. [권한 요청 초안](MEDICAL_SOURCE_PERMISSION_EMAIL_DRAFTS.md)
+
 CGM 인가 개선과 기존 미추적 테스트, AI 인수인계 문서 공개 범위, 다른 구간·문헌 또는 작업에 대한 추가 이용권한, GPU·Gemma 학습 환경 구성, GitHub push는 별도 작업이다. [로드맵](ROADMAP.md)에 단계별 완료 기준을 기록한다.

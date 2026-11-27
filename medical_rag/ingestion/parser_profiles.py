@@ -36,6 +36,9 @@ class ParserProfile:
     page_review_reasons: tuple[tuple[int, str], ...]
     columns: Literal[1, 2] | None = None
     page_region_kinds: tuple[tuple[int, RegionKind], ...] = ()
+    verified_source_url: str | None = None
+    verified_source_sha256: str | None = None
+    layout_preview: bool = False
 
     def classify_page(self, page_number: int) -> Literal["body", "visual_review", "references"]:
         if type(page_number) is not int or not 1 <= page_number <= self.physical_page_count:
@@ -65,8 +68,28 @@ ADA_EASD_PROFILE = ParserProfile(
     ),
 )
 
+# These two local editions were matched to WHO's publication records using the
+# title and electronic ISBN printed on the copyright page. Pin the verified
+# bytes because neither PDF exposes that ISBN in the supported metadata.
+_WHO_2020 = ParserProfile(
+    "who-activity-2020", "1", "who-physical-activity-sedentary-behaviour-2020",
+    "who-physical-activity-sedentary-behaviour-2020:isbn-9789240015128",
+    "en", "electronic_isbn", "978-92-4-001512-8", 104, None, (),
+    verified_source_url="https://www.who.int/publications-detail-redirect/9789240015128",
+    verified_source_sha256="50b66c44e7083cc3752849f301ae1d60d9360d511e34c0c948b39bdf6e13dc88",
+    layout_preview=True,
+)
+_WHO_2023 = ParserProfile(
+    "who-activity-toolkit-2023", "1", "who-physical-activity-older-people-toolkit-2023",
+    "who-physical-activity-older-people-toolkit-2023:isbn-9789240076648",
+    "en", "electronic_isbn", "978-92-4-007664-8", 40, ("References", 37), (),
+    verified_source_url="https://www.who.int/publications/i/item/9789240076648",
+    verified_source_sha256="1972c6b2c97a13571d8512e2dc20d412bed3f6dd947a692c5d328df6a25885dd",
+    layout_preview=True,
+)
 _PROFILES = MappingProxyType({
-    (ADA_EASD_PROFILE.profile_id, ADA_EASD_PROFILE.config_version): ADA_EASD_PROFILE,
+    (profile.profile_id, profile.config_version): profile
+    for profile in (ADA_EASD_PROFILE, _WHO_2020, _WHO_2023)
 })
 
 
@@ -86,6 +109,10 @@ def resolve_parser_profile(document: "DocumentProfile") -> ParserProfile:
     if (
         (document.document_id, document.edition_id, document.language, identifier)
         != (profile.document_id, profile.edition_id, profile.language, profile.identifier)
+        or (profile.verified_source_sha256 is not None and (
+            document.source_url != profile.verified_source_url
+            or document.source_file_sha256 != profile.verified_source_sha256
+        ))
         or (document.physical_page_count is not None and (
             type(document.physical_page_count) is not int
             or document.physical_page_count != profile.physical_page_count

@@ -1,7 +1,7 @@
 """In-memory keyword search built from validated usage and review records."""
 
 from bisect import bisect_left
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable
 
 from ..ingestion.chunker import (
@@ -14,6 +14,8 @@ from ..ingestion.review_gate import (
     TextReview,
     UsageOperation,
     _matches_scoped_source,
+    _parsed_isbn_edition,
+    _permission_is_current,
     _quality_reviewed_blocks,
     is_usage_allowed,
 )
@@ -31,6 +33,7 @@ class ChunkApproval:
     operations: tuple[UsageOperation, ...] = (
         UsageOperation.CHUNK_LOCAL, UsageOperation.SEARCH_BM25_LOCAL,
     )
+    complete_review_range: bool = True
 
 
 def _verify_chunk(
@@ -43,6 +46,9 @@ def _verify_chunk(
         != (block.document_id, block.doi, block.version, block.section_path)
         or chunk.pdf_page_start != block.pdf_page
         or chunk.pdf_page_end != block.pdf_page
+        or chunk.isbn_edition != block.isbn_edition
+        or chunk.application_conditions != block.application_conditions
+        or chunk.medical_context != block.medical_context
     ):
         raise ValueError("Generated chunk cannot be verified against its source")
 
@@ -96,11 +102,13 @@ class ReviewedSearchPipeline:
     def __init__(self) -> None:
         self._generation = 0
         self._snapshot: tuple[KeywordRetriever, dict[str, ChunkApproval]] | None = None
+        self._composable_approvals: tuple[ChunkApproval, ...] = ()
 
     def invalidate(self) -> None:
         """Discard the current retriever and approval records."""
         self._generation += 1
         self._snapshot = None
+        self._composable_approvals = ()
 
     def rebuild(
         self,
@@ -122,11 +130,12 @@ class ReviewedSearchPipeline:
         """
         self.invalidate()
         generation = self._generation
+        isbn_edition = _parsed_isbn_edition(parsed)
         if (
             not isinstance(permission, ScopedUsagePermission)
             or not isinstance(source_file_sha256, str)
             or not _matches_scoped_source(
-                permission, parsed.document_id, parsed.doi, version, source_file_sha256,
+                permission, parsed.document_id, parsed.doi, version, source_file_sha256, isbn_edition,
             )
         ):
             return
@@ -144,11 +153,12 @@ class ReviewedSearchPipeline:
         }
 
         def allows(operation: UsageOperation, page: int, bounds: TextRange) -> bool:
+            identity = {"isbn_edition": isbn_edition} if isbn_edition is not None else {}
             return is_usage_allowed(
                 permission, operation,
                 document_id=parsed.document_id, doi=parsed.doi, version=version,
                 source_file_sha256=source_file_sha256, pdf_page=page,
-                source_range=bounds, page_text=pages[page],
+                source_range=bounds, page_text=pages[page], **identity,
             ) is True
 
         approvals: dict[str, ChunkApproval] = {}
@@ -167,6 +177,7 @@ class ReviewedSearchPipeline:
             if generation != self._generation:
                 return
             units = tuple(_text_units(block))
+            searchable_ids = []
             for chunk in chunks:
                 _verify_chunk(chunk, block, bounds, pages, units)
                 if chunk.chunk_id in seen_ids:
@@ -183,31 +194,52 @@ class ReviewedSearchPipeline:
                 approvals[chunk.chunk_id] = ChunkApproval(
                     chunk, permission, tuple((span, review) for span in chunk.source_ranges), bounds,
                 )
+                searchable_ids.append(chunk.chunk_id)
+            if len(searchable_ids) != len(chunks):
+                for chunk_id in searchable_ids:
+                    approvals[chunk_id] = replace(approvals[chunk_id], complete_review_range=False)
 
         if not approvals:
             return
 
+        standalone = {
+            key: record for key, record in approvals.items()
+            if not any(review.required_evidence for _, review in record.span_reviews)
+        }
         def is_approved(chunk: Chunk) -> bool:
-            approval = approvals.get(chunk.chunk_id)
+            approval = standalone.get(chunk.chunk_id)
             return approval is not None and approval.chunk is chunk
 
         retriever = KeywordRetriever(
-            (approval.chunk for approval in approvals.values()), is_approved=is_approved
+            (approval.chunk for approval in standalone.values()), is_approved=is_approved
         )
-        if generation == self._generation:
-            self._snapshot = retriever, approvals
+        if generation == self._generation and _permission_is_current(permission):
+            self._composable_approvals = tuple(approvals.values())
+            self._snapshot = retriever, standalone
 
     def search(self, query: str, top_k: int = 5) -> tuple[SearchHit, ...]:
+        self._expire_snapshot()
         snapshot = self._snapshot
         if snapshot is None:
             return ()
         hits = snapshot[0].search(query, top_k=top_k)
+        self._expire_snapshot()
         return hits if self._snapshot is snapshot else ()
 
     def approval_for(self, chunk_id: str) -> ChunkApproval | None:
         """Return provenance for a chunk in the current snapshot, if present."""
+        self._expire_snapshot()
         snapshot = self._snapshot
         if snapshot is None:
             return None
         approval = snapshot[1].get(chunk_id)
         return approval if self._snapshot is snapshot else None
+
+    def approved_chunks(self) -> tuple[ChunkApproval, ...]:
+        """Return validated grants for composition, including unresolved dependencies."""
+        self._expire_snapshot()
+        return self._composable_approvals
+
+    def _expire_snapshot(self) -> None:
+        if self._composable_approvals and not _permission_is_current(self._composable_approvals[0].permission):
+            self.invalidate()
