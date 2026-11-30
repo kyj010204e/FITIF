@@ -24,8 +24,10 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 
 # backend 패키지의 DB 연결 함수
 from .database import get_connection
-from .routers.auth import get_current_member, router as auth_router
+from .routers.auth import get_current_member, owned_member_id, router as auth_router
 from .routers.gemma_chat import router as gemma_chat_router
+from .routers.measurements import router as measurement_router
+from ocr_loader.ocr_router import router as ocr_router
 
 
 # ==============================================
@@ -39,6 +41,8 @@ app = FastAPI(
 )
 app.include_router(auth_router)
 app.include_router(gemma_chat_router)
+app.include_router(measurement_router)
+app.include_router(ocr_router)
 
 
 # ==============================================
@@ -121,10 +125,7 @@ def get_cgm_readings(
         count는 전체 기간의 데이터 수가 아니라
         이번 요청에서 반환된 레코드 수다.
     """
-    verified_id = member["member_id"]
-    if member_id is not None and member_id != verified_id:
-        raise HTTPException(status_code=403, detail="다른 회원의 혈당 기록은 조회할 수 없습니다.")
-    member_id = verified_id
+    member_id = owned_member_id(member, member_id)
 
     # ------------------------------------------
     # 3-1. 날짜 입력 검증

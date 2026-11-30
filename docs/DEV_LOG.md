@@ -118,6 +118,26 @@ STEP 09 로컬 커밋 `3190c15`를 기준선으로 확인했다. 검수 CSV와 �
 
 담당자 실측 결과를 반영했다. uv 관리형 환경과 Pillow·torchvision으로 설치 오류를 해결하고, 모델 파일명 지정과 원본 체크섬을 재현 절차에 반영했다. 비의료 QLoRA 10스텝과 어댑터 재로딩을 완료했다. STEP 10을 종료하고 독립 검수와 본학습 진입 조건을 기록했다. [파일럿 결과](STEP_10_E_GPU_PILOT_RESULTS.md)
 
+## 2026-11-30 · STEP 14-H
+
+휴대형 PostgreSQL과 로컬 FastAPI·Chromium을 연결해 마이그레이션, 동시 저장, 롤백, 로그아웃과 저장 재시도를 검증했다. [배포 검토](STEP_14_H_LOCAL_RELEASE_CHECK.md)
+
+## 2026-11-30 · STEP 14-F/G
+
+혈압 CRUD와 기간별 통계, 채팅의 음성 초안·인용·저장 확인을 연결했다. Chromium 합성 흐름과 백엔드 검증을 분리하고 격리 DB 스크립트를 추가했다. [통합 검증](STEP_14_FG_FRONTEND_INTEGRATION.md)
+
+## 2026-11-30 · STEP 14-D/E
+
+수동 혈당·CGM·혈압 통계와 채팅의 조회·저장 제안 도구를 추가했다. 저장은 별도 사용자 확인과 중복 방지 트랜잭션을 거친다. [도구 계약](STEP_14_DE_MEASUREMENT_TOOLS.md)
+
+## 2026-11-30 · STEP 14-B/C
+
+JWT 기반 소유권을 수동 혈당·혈압·OCR에 적용했다. 종단 측정 기록은 채팅에서 별도 도구 결과로 제공한다. [API와 검증 범위](STEP_14_BC_PATIENT_MEASUREMENTS.md)
+
+## 2026-11-30 · STEP 11-H / 14-A
+
+CPU에서 B2 학습 후보 전수의 행별 자동 검사와 표현·안전 경계 개선을 수행했다. 원격 main 및 팀 기능 브랜치의 최신 커밋을 대조하고 환자 인가와 종단 조회의 통합 우선순위를 정리했다. [합성 검수](STEP_11_H_SYNTHETIC_REVIEW.md) · [팀 통합 분석](STEP_14_A_TEAM_INTEGRATION.md)
+
 ## 2026-11-30 · STEP 11-F2
 
 장문 프로브에 네 번의 누적 역전파와 AdamW 첫 스텝 검증을 추가했다. 독립 평가 요청의 전송 목록·해시와 검수 및 승인 순서를 정리했다. 서버 전송·실행 및 학습은 하지 않았다. [전송·실행 및 커밋 준비](STEP_11_F2_EXECUTION_AND_COMMIT.md)

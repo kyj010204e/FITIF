@@ -1,12 +1,13 @@
 
+import { useAuth } from "../auth/useAuth";
+
 export default function ProfilePage() {
+  const { member, logout } = useAuth();
   return (
-    <section className="placeholder-page">
-      <h2>내 정보</h2>
-      <p>
-        회원정보 및 앱 설정 기능을 구현할 예정입니다.
-      </p>
-      <p>현재는 실제 로그인 상태가 아닙니다.</p>
+    <section className="care-page">
+      <h1>내 정보</h1>
+      <p>{member?.name ?? member?.login_id}</p>
+      <button type="button" onClick={logout}>로그아웃</button>
     </section>
   );
 }

@@ -3,6 +3,7 @@ import json
 import os
 import socket
 import unittest
+from urllib.error import URLError
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -39,7 +40,7 @@ class ChatRagIntegrationTests(unittest.TestCase):
         self.legacy_client = self.enterContext(TestClient(legacy_chat.app))
         self.enterContext(patch.object(socket.socket, "connect", side_effect=AssertionError("Unexpected network")))
 
-    def install(self, *, min_age=65, allow_cite=True, valid_from=None, expires_at=None):
+    def install(self, *, min_age=65, allow_cite=True, valid_from=None, expires_at=None, question_planner=None):
         document = _with_embed(_fixture("synthetic", terms="Sync settings"))
         review, = document.reviews
         grant, = document.permission.ranges
@@ -53,7 +54,8 @@ class ChatRagIntegrationTests(unittest.TestCase):
         source = SourceAttribution("Synthetic source", "Synthetic publisher", "Synthetic author", "https://example.invalid/source",
                                    "https://example.invalid/license", "Synthetic")
         app.state.chat_knowledge = ChatKnowledge(
-            (document,), SyntheticEmbedder(), lambda text: (EvidenceQuestion(text, "settings"),),
+            (document,), SyntheticEmbedder(),
+            question_planner or (lambda text: (EvidenceQuestion(text, "settings"),)),
             {(document.parsed.document_id, document.version, document.source_file_sha256): source},
         )
 
@@ -95,6 +97,95 @@ class ChatRagIntegrationTests(unittest.TestCase):
         result = self.request().json()
         self.assertEqual(result["missing_fields"], ["age"])
         self.model.assert_not_called()
+
+    def test_opt_in_measurement_result_is_separate_from_model_and_citations(self):
+        self.install()
+        with patch("backend.routers.gemma_chat.load_measurement_history",
+                   return_value={"series": {"manual_glucose": {"latest": {"glucose_mg_dl": 187.5}}}}) as history:
+            response = self.request(include_measurements=True)
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        history.assert_called_once_with(901, limit=3)
+        self.assertEqual(result["tool_results"][0]["status"], "ok")
+        self.assertEqual(result["tool_results"][0]["data"]["series"]["manual_glucose"]["latest"]["glucose_mg_dl"], 187.5)
+        self.assertTrue(result["citations"])
+        self.assertNotIn(b"187.5", self.model.call_args.args[0].data)
+
+    def test_model_tag_change_updates_loopback_ollama_contract(self):
+        self.install()
+        with patch.dict(os.environ, {"FITIF_GEMMA_MODEL": "synthetic-alternate:tag",
+                                     "FITIF_OLLAMA_URL": "http://127.0.0.1:11435"}):
+            self.assertEqual(self.request().status_code, 200)
+        upstream = self.model.call_args.args[0]
+        body = json.loads(upstream.data)
+        self.assertEqual((upstream.full_url, upstream.method), ("http://127.0.0.1:11435/api/chat", "POST"))
+        self.assertEqual(body["model"], "synthetic-alternate:tag")
+        self.assertIs(body["stream"], False)
+        self.assertNotIn("tools", body)
+
+    def test_ollama_connection_errors_and_nonloopback_are_safe(self):
+        self.install()
+        with patch.dict(os.environ, {"FITIF_OLLAMA_URL": "http://example.invalid:11434"}):
+            self.assertEqual(self.request().status_code, 503)
+        self.model.assert_not_called()
+        with patch.dict(os.environ, {"FITIF_OLLAMA_URL": "http://127.0.0.1:11434"}):
+            self.model.side_effect = URLError(ConnectionRefusedError("synthetic connection failure"))
+            response = self.request()
+            self.assertEqual(response.status_code, 503)
+            self.assertNotIn("synthetic connection failure", response.text)
+            self.model.side_effect = TimeoutError()
+            self.assertEqual(self.request().status_code, 504)
+
+    def test_stt_authenticated_tool_and_rag_use_minimized_separate_context(self):
+        self.install(question_planner=lambda _: (EvidenceQuestion("설정 동기화", "settings"),))
+        self.model.side_effect = [
+            io.StringIO(json.dumps({"message": {"content": '{"name":"read_glucose","arguments":{"days":7}}'}})),
+            io.StringIO('{"message":{"content":"합성 답변"}}'),
+        ]
+        summary = {"series": {"manual_glucose": {"unit": "mg/dL", "status": "recent",
+                   "windows": {"7": {"fields": {"glucose_mg_dl": {"count": 3, "missing": 0,
+                    "average": 112.5, "trend": "unchanged", "latest": {"reading_id": 99999}}}}}}}}
+        with patch.dict(os.environ, {"FITIF_ALLOW_MODEL_MEASUREMENTS": "1"}), \
+                patch("backend.measurement_tools.load_summary", return_value=summary) as lookup:
+            response = self.request(use_health_tools=True, messages=[
+                {"role": "user", "content": "어, 지난 칠 일 혈땅 기록하고 Sync settings 설명요."}])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["evidence_status"], "evidence_found")
+        lookup.assert_called_once()
+        self.assertEqual(lookup.call_args.args[0], 901)
+        model_requests = [json.loads(item.args[0].data) for item in self.model.call_args_list]
+        self.assertNotIn("112.5", str(model_requests[0]))
+        self.assertIn("112.5", model_requests[1]["messages"][0]["content"])
+        self.assertNotIn("99999", str(model_requests[1]))
+        self.assertTrue(response.json()["citations"])
+
+    def test_invalid_tool_member_id_and_insufficient_evidence_never_generate_answer(self):
+        self.model.side_effect = [io.StringIO(json.dumps({"message": {
+            "content": '{"name":"read_glucose","arguments":{"member_id":902}}'}}))]
+        with patch("backend.measurement_tools.load_summary") as lookup:
+            response = self.request(use_health_tools=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["evidence_status"], "insufficient_evidence")
+        self.assertEqual(response.json()["tool_results"][0]["status"], "invalid_request")
+        lookup.assert_not_called()
+        self.assertEqual(self.model.call_count, 1)
+
+    def test_model_write_proposes_only_and_separate_authenticated_confirmation_saves(self):
+        proposal = {"name": "record_blood_pressure", "arguments": {
+            "systolic": 120, "diastolic": 80, "unit": "mmHg", "measured_at": "2025-01-01T00:00:00Z",
+        }}
+        self.model.side_effect = [io.StringIO(json.dumps({"message": {"content": json.dumps(proposal)}}))]
+        headers = {"Authorization": "Bearer " + create_access_token(901, self.key)}
+        with patch("backend.measurement_tools.confirm_record",
+                   return_value={"reading_id": 42, "replayed": False}) as store:
+            result = self.request(use_health_tools=True).json()
+            tool = result["tool_results"][0]
+            self.assertEqual(tool["status"], "confirmation_required")
+            store.assert_not_called()
+            payload = {"confirmed": True, "token": tool["token"], "proposal": tool["proposal"]}
+            confirm = self.client.post("/api/chat/measurements/confirm", headers=headers, json=payload)
+            self.assertEqual(confirm.json(), {"reading_id": 42, "replayed": False})
+            self.assertEqual(store.call_args.args[1], 901)
 
     def test_no_cite_grant_or_unconfigured_corpus_does_not_reach_model(self):
         self.assertEqual(self.request().json()["evidence_status"], "insufficient_evidence")

@@ -163,6 +163,14 @@ def unauthorized() -> HTTPException:
     )
 
 
+def owned_member_id(member: dict, requested_id: int | None = None) -> int:
+    """Treat a compatibility member selector as an assertion, never as authority."""
+    owner = member["member_id"]
+    if requested_id is not None and (type(requested_id) is not int or requested_id != owner):
+        raise HTTPException(403, "다른 회원의 기록에 접근할 수 없습니다.")
+    return owner
+
+
 def get_current_member(
     credentials: HTTPAuthorizationCredentials | None = Depends(
         bearer_scheme

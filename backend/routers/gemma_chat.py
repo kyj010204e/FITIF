@@ -10,10 +10,11 @@ from urllib.request import Request
 from fastapi import APIRouter, Depends, HTTPException, Request as IncomingRequest, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from .auth import get_current_member
+from .auth import get_current_member, owned_member_id
 from ..chat_knowledge import ChatKnowledge
 from ..local_http import local_opener, loopback_base
-from ..patient_context import load_patient_context
+from ..measurement_tools import Confirmation, ToolCall, execute_tool, minimized_context, save_confirmed
+from ..patient_context import load_measurement_history, load_patient_context
 
 router = APIRouter(prefix="/api/chat", tags=["Gemma chat"])
 SYSTEM_MESSAGE = (
@@ -34,6 +35,8 @@ class ChatInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     messages: Annotated[list[ChatMessage], Field(min_length=1, max_length=11)]
+    include_measurements: Annotated[bool, Field(strict=True)] = False
+    use_health_tools: Annotated[bool, Field(strict=True)] = False
 
 
 def ollama_endpoint() -> str:
@@ -41,6 +44,37 @@ def ollama_endpoint() -> str:
         return loopback_base(os.environ.get("FITIF_OLLAMA_URL", "http://127.0.0.1:11434")) + "/api/chat"
     except ValueError as exc:
         raise HTTPException(503, "Gemma 연결 설정을 확인해 주세요.") from exc
+
+
+@router.post("/measurements/confirm")
+def confirm_measurement(body: Confirmation, response: Response, member: dict = Depends(get_current_member)):
+    response.headers["Cache-Control"] = "no-store"
+    return save_confirmed(owned_member_id(member), body)
+
+
+def planned_measurement(text, owner):
+    instruction = (
+        'Return exactly one JSON object {"name": ..., "arguments": {...}} or null. No prose. '
+        'Read names: read_glucose, read_blood_pressure, summarize_measurements. '
+        'Arguments can contain days (7 or 30). Write proposal names: record_glucose '
+        '(value, unit "mg/dL", context fasting/before_meal/after_meal/bedtime/other/unknown, measured_at), '
+        'record_blood_pressure (systolic, diastolic, unit "mmHg", measured_at). '
+        'Writes require an explicit request and all values stated unambiguously, including the ISO datetime '
+        'with offset. Never guess missing inputs, interpret a negated request as a write, or include member IDs.'
+    )
+    reply = call_ollama([{"role": "system", "content": instruction}, {"role": "user", "content": text}])
+    try:
+        value = json.loads(reply)
+        if value is None:
+            return None
+        call = ToolCall.model_validate(value)
+        return execute_tool(owner, call)
+    except ValueError:
+        return {"name": "measurement_tool", "status": "invalid_request"}
+    except HTTPException as exc:
+        if exc.status_code not in (422, 503):
+            raise
+        return {"name": "measurement_tool", "status": "invalid_request" if exc.status_code == 422 else "unavailable"}
 
 
 @router.post("")
@@ -51,27 +85,48 @@ def chat(
     if payload.messages[-1].role != "user":
         raise HTTPException(422, "마지막 메시지는 질문이어야 해요.")
     response.headers["Cache-Control"] = "no-store"
+    owner = owned_member_id(member)
+    tools = []
+    if payload.use_health_tools:
+        tool = planned_measurement(payload.messages[-1].content, owner)
+        if tool is not None:
+            tools.append(tool)
+    if payload.include_measurements:
+        try:
+            context = load_measurement_history(owner, limit=3)
+        except HTTPException as exc:
+            if exc.status_code != 503:
+                raise
+            tools.append({"name": "read_own_measurements", "status": "unavailable", "data": None})
+        else:
+            tools.append({"name": "read_own_measurements", "status": "ok", "data": context})
     knowledge = getattr(request.app.state, "chat_knowledge", None)
     insufficient = {
         "answer": "확인된 근거가 부족해 이 질문에 답하기 어렵습니다.",
         "evidence_status": "insufficient_evidence", "citations": [], "missing_fields": [],
+        "tool_results": tools,
     }
+    if any(tool["status"] == "confirmation_required" for tool in tools):
+        return {**insufficient, "answer": "저장 제안의 값·단위·시각을 확인해 주세요. 아직 저장하지 않았습니다."}
     if not isinstance(knowledge, ChatKnowledge):
         return insufficient
     questions = knowledge.plan_questions(payload.messages[-1].content)
     if not questions:
         return insufficient
-    result = knowledge.search_for_patient(questions, load_patient_context(member["member_id"]))
+    result = knowledge.search_for_patient(questions, load_patient_context(owner))
     if result.status != "evidence_found":
         return {**insufficient, "missing_fields": list(result.missing_fields)}
     evidence = knowledge.evidence_for_prompt(result)
     if not evidence:
         return insufficient
-    answer = generate_answer(payload, evidence)
+    context = minimized_context(tools) if (
+        payload.use_health_tools and os.environ.get("FITIF_ALLOW_MODEL_MEASUREMENTS") == "1"
+    ) else {}
+    answer = generate_answer(payload, evidence, measurement_context=context) if context else generate_answer(payload, evidence)
     if knowledge.evidence_for_prompt(result) != evidence:
         return insufficient
     return {
-        "answer": answer, "evidence_status": "evidence_found", "missing_fields": [],
+        "answer": answer, "evidence_status": "evidence_found", "missing_fields": [], "tool_results": tools,
         "citations": [{
             "document_id": chunk.document_id, "version": chunk.version, "doi": chunk.doi,
             "isbn": chunk.isbn_edition.identifier if chunk.isbn_edition else None,
@@ -84,11 +139,7 @@ def chat(
     }
 
 
-def generate_answer(payload: ChatInput, evidence) -> str:
-    model = os.environ.get("FITIF_GEMMA_MODEL", "").strip()
-    if not model:
-        raise HTTPException(503, "3060 백엔드에 Gemma 모델 이름을 설정해 주세요.")
-
+def generate_answer(payload: ChatInput, evidence, *, measurement_context=None) -> str:
     # 모델 서버는 로컬 주소 또는 루프백 SSH 터널로 연결한다.
     sources = [{
         "text": chunk.text, "document_id": chunk.document_id,
@@ -96,12 +147,21 @@ def generate_answer(payload: ChatInput, evidence) -> str:
         "reviewed_scope": asdict(chunk.medical_context),
     } for chunk, _ in evidence]
     source_text = json.dumps(sources, ensure_ascii=False, default=sorted)
+    observations = ("\n서버 집계 환자 측정 사실(의료 근거 아님, 진단·치료 변경 금지):\n" +
+                    json.dumps(measurement_context, ensure_ascii=False)) if measurement_context else ""
     # Keep the prototype conservative until the deployed model's tokenizer is verified.
-    if len(source_text) + sum(len(message.content) for message in payload.messages) > 6000:
+    if len(source_text) + len(observations) + sum(len(message.content) for message in payload.messages) > 6000:
         raise HTTPException(422, "질문이나 근거가 길어요. 질문을 나누어 주세요.")
     incoming = [{"role": "system", "content": SYSTEM_MESSAGE + "\n서버 검수 근거:\n"
-                 + source_text}]
+                 + source_text + observations}]
     incoming.extend(message.model_dump() for message in payload.messages)
+    return call_ollama(incoming)
+
+
+def call_ollama(incoming):
+    model = os.environ.get("FITIF_GEMMA_MODEL", "").strip()
+    if not model:
+        raise HTTPException(503, "3060 백엔드에 Gemma 모델 이름을 설정해 주세요.")
     body = {
         "model": model,
         "messages": incoming,

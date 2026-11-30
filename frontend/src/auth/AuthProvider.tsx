@@ -1,5 +1,5 @@
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AuthContext, type AuthMember } from "./useAuth";
 
 export function AuthProvider({
@@ -10,12 +10,33 @@ export function AuthProvider({
   // JWT와 회원정보는 브라우저 메모리에만 보관
   const [token, setToken] = useState<string | null>(null);
   const [member, setMember] = useState<AuthMember | null>(null);
+  const generation = useRef(0);
+
+  useEffect(() => {
+    if (!token) return;
+    let expires: unknown;
+    try {
+      const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      expires = JSON.parse(atob(payload)).exp;
+    } catch {
+      return;
+    }
+    if (typeof expires !== "number" || !Number.isFinite(expires)) return;
+    // This only clears local state. The server verifies the signature and expiration.
+    const timer = window.setTimeout(() => {
+      generation.current++;
+      setToken(null);
+      setMember(null);
+    }, Math.min(2_147_483_647, Math.max(0, expires * 1000 - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [token]);
 
   // ========================================
   // 3. 로그인
   // ========================================
 
   async function login(id: string, password: string) {
+    const attempt = ++generation.current;
     // 새로운 로그인 시도 전에 기존 인증정보 초기화
     setToken(null);
     setMember(null);
@@ -74,8 +95,10 @@ export function AuthProvider({
     }
 
     // ⑤ 인증에 성공한 경우에만 상태 저장
-    setMember(memberData);
-    setToken(data.access_token);
+    if (generation.current === attempt) {
+      setMember(memberData);
+      setToken(data.access_token);
+    }
   }
 
   // ========================================
@@ -84,6 +107,7 @@ export function AuthProvider({
 
   function logout() {
     // 토큰과 사용자 정보를 함께 초기화
+    generation.current++;
     setToken(null);
     setMember(null);
   }

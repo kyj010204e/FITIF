@@ -17,6 +17,8 @@ import HomePage from "./pages/HomePage";
 import HealthRecordPage from "./pages/HealthRecordPage";
 import GlucosePage from "./pages/GlucosePage";
 import ChatPage from "./pages/ChatPage";
+import BloodPressurePage from "./pages/BloodPressurePage";
+import "./care.css";
 import ProfilePage from "./pages/ProfilePage";
 
 function StartPage() {
@@ -46,6 +48,7 @@ function AppRoutes() {
           <Route path="/home" element={<HomePage />} />
           <Route path="/records" element={<HealthRecordPage />} />
           <Route path="/glucose" element={<GlucosePage />} />
+          <Route path="/blood-pressure" element={<BloodPressurePage />} />
           <Route path="/chat" element={<ChatPage />} />
           <Route path="/profile" element={<ProfilePage />} />
         </Route>
