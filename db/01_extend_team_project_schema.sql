@@ -1,7 +1,7 @@
 -- ============================================================================
--- [FIT-IF 4.1] DKD 90일 외래 공백기 & 신장 9대 대사부하 확장 스키마
+-- [FIT-IF 4.1 - 최종 통합본] DKD 90일 외래 공백기 & 신장 9대 대사부하 확장 스키마
 -- 연동 대상: 공용 서버(team_project) 기존 public 스키마(member, encounter, drug 등)
--- 작성 목적: 1) 출처/분할 격리, 2) 검사/식단/약물 PK 시계열 적재, 3) 9대 피처 마트 구축 및 jungjeeo 권한 부여
+-- 작성 목적: 1) 출처/분할 격리, 2) 검사/식단/약물 PK·DUR 마스터 적재, 3) 9대 피처 마트 구축 및 jungjeeo 권한 부여
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
@@ -62,41 +62,44 @@ CREATE INDEX IF NOT EXISTS idx_diet_member_date ON public.diet_intake_log(member
 
 -- ----------------------------------------------------------------------------
 -- 4. 약물 신장 배설 반감기 및 DUR 메타 테이블 (기존 drug 테이블과 1:1 확장)
---    - 목적: 4.3 단계의 Rowland-Tozer PK 반감기 보정 연산 및 5.1 DUR 금기/감량 룰 엔진용 참조 마스터
+--    - 목적: Rowland-Tozer PK 반감기 보정 연산 및 5.2~5.3 DUR 금기/감량/SGLT2 예외 룰 엔진용 참조 마스터
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.drug_pk_reference (
-    drug_id          INT PRIMARY KEY REFERENCES public.drug(drug_id) ON DELETE CASCADE,
-    fe_renal         NUMERIC(4,3),          -- 신장 미변화체 배설 분율 (0.000 ~ 1.000, Rowland-Tozer 공식 핵심 계수)
-    t_half_normal_hr NUMERIC(6,2),          -- 정상 신기능 기준 약물 반감기 (시간)
-    oct2_inhibitor   BOOLEAN DEFAULT FALSE, -- 신세뇨관 유기양이온 수송체(OCT2) 억제 여부
-    nephrotoxic_flag BOOLEAN DEFAULT FALSE, -- NSAIDs 등 신독성 주의 약물 여부
-    dur_egfr_cutoff  NUMERIC(5,1),          -- 투여 금기 또는 용량 감량이 필요한 eGFR 임계치
-    updated_at       TIMESTAMPTZ DEFAULT NOW()
+    drug_id           INT PRIMARY KEY REFERENCES public.drug(drug_id) ON DELETE CASCADE,
+    drug_category     VARCHAR(30) DEFAULT 'GENERAL', -- 약물 분류 태그 ('SGLT2_INHIBITOR', 'NSAID', 'STEROID', 'INSULIN', 'METFORMIN', 'SAFE_ANALGESIC', 'DIURETIC', 'GENERAL')
+    fe_renal          NUMERIC(4,3),                  -- 신장 미변화체 배설 분율 (0.000 ~ 1.000, Rowland-Tozer 공식 핵심 계수)
+    t_half_normal_hr  NUMERIC(6,2),                  -- 정상 신기능 기준 약물 반감기 (시간)
+    oct2_inhibitor    BOOLEAN DEFAULT FALSE,         -- 신세뇨관 유기양이온 수송체(OCT2) 억제 여부
+    nephrotoxic_flag  BOOLEAN DEFAULT FALSE,         -- NSAIDs 등 신독성 주의 약물 여부
+    dur_egfr_cutoff   NUMERIC(5,1),                  -- 투여 금기 또는 용량 감량이 필요한 eGFR 임계치
+    max_daily_dose_mg NUMERIC(8,2),                  -- 일일 최대 허용 용량 (mg, 예: 단일 아세트아미노펜 신장 저하 시 한도 체크용)
+    updated_at        TIMESTAMPTZ DEFAULT NOW()
 );
 
 -- ----------------------------------------------------------------------------
 -- 5. 최종 분석용 피처 마트: 신장 9대 대사부하 지표 + 가변 공백기(Δt) + 타깃(Y)
---    - 목적: 4.3 파이프라인 산출물 적재, 4.5 R/Python 통계 검증, 5.2 예측 모델 학습용 통합 테이블
+--    - 목적: 4.3 파이프라인 산출물 적재, 4.5 R/Python 통계 검증, 5.1~5.2 예측 모델 학습용 통합 테이블
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.renal_9_burden_mart (
-    mart_id               BIGSERIAL PRIMARY KEY,
-    member_id             INT NOT NULL REFERENCES public.member(member_id) ON DELETE CASCADE,
-    anchor_ts             TIMESTAMPTZ NOT NULL, -- 예측 기준 시점 (이 시점 이전의 과거 누적 데이터만 집계)
-    delta_t_days          NUMERIC(6,1) NOT NULL,-- 직전 검사일로부터 다음 방문(또는 현재)까지 경과 일수 (가변 공백기 Δt)
+    mart_id                  BIGSERIAL PRIMARY KEY,
+    member_id                INT NOT NULL REFERENCES public.member(member_id) ON DELETE CASCADE,
+    anchor_ts                TIMESTAMPTZ NOT NULL, -- 예측 기준 시점 (이 시점 이전의 과거 누적 데이터만 집계)
+    delta_t_days             NUMERIC(6,1) NOT NULL,-- 직전 검사일로부터 다음 방문(또는 현재)까지 경과 일수 (가변 공백기 Δt)
     -- [신장 9대 대사부하 피처 (X)]
-    f1_glycemic_cv        NUMERIC(6,2),         -- 피처 1: 연속혈당 변동계수 (CV, %)
-    f2_glycemic_iauc      NUMERIC(8,2),         -- 피처 2: 식후 고혈당 누적 면적 (iAUC)
-    f3_tir_below_range    NUMERIC(5,2),         -- 피처 3: 혈당 목표범위(70~180 mg/dL) 이탈률 (%)
-    f4_drug_pk_load       NUMERIC(8,3),         -- 피처 4: Rowland-Tozer 반감기 보정 누적 약물 노출 부하
-    f5_oct2_nsaid_score   NUMERIC(6,2),         -- 피처 5: 세뇨관 배설 경쟁(OCT2) 및 신독성 약물 병용 부하 점수
-    f6_sodium_excess      NUMERIC(7,2),         -- 피처 6: KDIGO 권장 상한 대비 나트륨 초과 섭취 부하
-    f7_potassium_load     NUMERIC(7,2),         -- 피처 7: 칼륨 섭취 및 혈청 칼륨 배설 부하
-    f8_protein_phos_load  NUMERIC(7,2),         -- 피처 8: 단백질·인 섭취에 의한 사구체 과여과 부하
-    f9_hemodynamic_load   NUMERIC(6,2),         -- 피처 9: 수축기혈압 및 체중 기반 혈류역학 압력 부하
+    f1_glycemic_cv           NUMERIC(6,2),         -- 피처 1: 연속혈당 변동계수 (CV, %)
+    f2_glycemic_iauc         NUMERIC(8,2),         -- 피처 2: 식후 고혈당 누적 면적 (iAUC)
+    f3_tir_out_rate          NUMERIC(5,2),         -- 피처 3: 혈당 목표범위(70~180 mg/dL) 이탈률 (%)
+    f4_drug_pk_load          NUMERIC(8,3),         -- 피처 4: Rowland-Tozer 반감기 보정 누적 약물 노출 부하
+    f5_oct2_nsaid_score      NUMERIC(6,2),         -- 피처 5: 세뇨관 배설 경쟁(OCT2) 및 신독성 약물 병용 부하 점수
+    f6_sodium_excess         NUMERIC(7,2),         -- 피처 6: KDIGO 권장 상한 대비 나트륨 초과 섭취 부하
+    f7_potassium_load        NUMERIC(7,2),         -- 피처 7: 칼륨 섭취 및 혈청 칼륨 배설 부하
+    f8_protein_phos_load     NUMERIC(7,2),         -- 피처 8: 단백질·인 섭취에 의한 사구체 과여과 부하
+    f9_hemodynamic_load      NUMERIC(6,2),         -- 피처 9: 수축기혈압 및 체중 기반 혈류역학 압력 부하
+    total_renal_burden_index NUMERIC(8,3),         -- 9대 지표 통합 신장 대사부하 종합 지수
     -- [예측 정답 라벨 (Y)]
-    target_next_egfr      NUMERIC(6,2),         -- 회귀 타깃: 다음 외래 방문 시 실측 eGFR 수치
-    target_rapid_decline  SMALLINT,             -- 분류 타깃: eGFR 50% 이상 급락 또는 투석(RRT) 발생 여부 (정상=0, 악화=1)
-    created_at            TIMESTAMPTZ DEFAULT NOW()
+    target_next_egfr         NUMERIC(6,2),         -- 회귀 타깃: 다음 외래 방문 시 실측 eGFR 수치
+    target_rapid_decline     SMALLINT,             -- 분류 타깃: eGFR 급락 발생 여부 (정상=0, 악화=1)
+    created_at               TIMESTAMPTZ DEFAULT NOW()
 );
 -- 환자별·예측 기준 시점별 피처 마트 조회 인덱스
 CREATE INDEX IF NOT EXISTS idx_mart_member_anchor ON public.renal_9_burden_mart(member_id, anchor_ts);
@@ -114,7 +117,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
     public.renal_9_burden_mart
 TO jungjeeo;
 
--- 내가 생성한 신규 테이블 4개의 시퀀스만 지정하여 jungjeeo에게 권한 부여
+-- 신규 테이블 4개의 자동 증가 시퀀스 사용 권한 부여
 GRANT USAGE, SELECT ON SEQUENCE
     public.cohort_split_manifest_manifest_id_seq,
     public.lab_result_lab_id_seq,
