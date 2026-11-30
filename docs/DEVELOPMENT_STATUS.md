@@ -160,9 +160,17 @@ STEP 08은 로컬 커밋 `154998f`로 확인했다. PDF 23건의 권리를 검�
 
 WHO 2020의 5범위를 좌표 대조 후 추가해 실제 3문헌·22청크·22벡터를 메모리에 구성했다. 보조 근거 단독 충분 판정을 차단하고 새 별도 10개를 검증했다. 운영 0.82를 유지했으며 의료 벡터 지속 저장과 GPU 작업은 수행하지 않았다. [검증 결과](STEP_09_H_RESULTS.md)
 
+## STEP 10-D GPU 서버 환경
+
+담당자가 확인한 server301은 Ubuntu 24.04.4, Python 3.12.3, RTX 5090 두 장(각 32,607 MiB), 드라이버 595.99.02 환경이다. SSH 접속을 확인한 STEP 10-D 당시에는 두 GPU 모두 다른 사용자의 작업을 실행 중이었다. 이후 STEP 10-E에서 물리 GPU 1번으로 파일럿을 완료했다. 독립 홈 경로 후보, 비의료 전송 목록과 설치·예약 후 실행 명령을 정리했다. [GPU 서버 준비](STEP_10_D_GPU_SERVER_SETUP.md)
+
+## STEP 10-E GPU 파일럿 완료
+
+server301 RTX 5090 물리 GPU 1번에서 uv 관리형 Python 3.12.3으로 비의료 20개·QLoRA 10스텝을 완료했다. 학습 22.5827초, 최대 예약 11.11 GiB(실입력 최대 48토큰), 어댑터 재로딩 성공이다. STEP 11 독립 검수 및 STEP 12 본학습 진입 조건은 대기 중이다. [환경·실측 및 종료 조건](STEP_10_E_GPU_PILOT_RESULTS.md)
+
 ## 모델과 서비스 통합
 
-- [LLM 서비스](../llm_app/main.py)는 Ollama HTTP API를 호출한다. 기본 태그는 `gemma4:12b`, 기본 컨텍스트는 8192다. 팀 설치 모델 버전, 가중치와 학습 가능 체크포인트는 미검증이며 GPU 연결 전이다. 학습 데이터셋, SFT, LoRA, QLoRA는 구현 전이다.
+- [LLM 서비스](../llm_app/main.py)는 Ollama HTTP API를 호출한다. 기본 태그는 `gemma4:12b`, 기본 컨텍스트는 8192다. 학습용 Gemma 체크포인트와 단일 GPU QLoRA 파일럿을 확인했다. 팀 서빙 모델 버전과 의료 응답의 전후 비교는 별도 검증이 필요하다.
 - STT·TTS, 의료 문헌 범위별 임베딩 승인과 검색 평가, Gemma-RAG 연동, 생성 응답 출처 검증·의료 안전성 평가는 후속 범위다.
 - React 회원가입·로그인과 [JWT·Argon2 인증](../backend/routers/auth.py)이 구현돼 있다. 팀 PostgreSQL에서 인증 마이그레이션 적용은 미검증이다.
 - [혈당 화면](../frontend/src/pages/GlucosePage.tsx)은 `/api/glucose/readings`를 사용하며 [백엔드](../backend/main.py)는 `/api/cgm/readings`를 제공한다. 경로·기능·응답 계약을 대조해야 한다. 백엔드가 읽는 `cgm_reading_old`와 [기본 스키마](../db/schema.sql)의 `cgm_reading` 명칭도 다르다.

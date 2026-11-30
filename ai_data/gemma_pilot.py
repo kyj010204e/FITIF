@@ -1,16 +1,54 @@
 """Offline text-only token audit and single-device Gemma 4 QLoRA pilot."""
 
 import argparse
+from importlib import import_module
 from importlib.metadata import version
 import json
 import math
 import os
 from pathlib import Path
+from subprocess import SubprocessError
+import sysconfig
 from time import perf_counter
 
-from .export_gemma_dialogue import export_for_gemma
-from .prepare_step10b import environment_fixture
-from .validate_dialogue import SPLITS
+from .gemma_environment_fixture import environment_fixture
+
+
+ENV_PACKAGES = (
+    ("torch", "torch"), ("torchvision", "torchvision"), ("PIL.Image", "Pillow"),
+    ("transformers", "transformers"), ("peft", "peft"), ("trl", "trl"),
+    ("bitsandbytes", "bitsandbytes"), ("triton", "triton"), ("datasets", "datasets"),
+    ("accelerate", "accelerate"),
+)
+
+
+def check_environment() -> dict:
+    """Verify build headers and imports without loading a checkpoint or probing a GPU."""
+    includes = tuple(dict.fromkeys(sysconfig.get_path(name) for name in ("include", "platinclude")))
+    header = next((Path(folder) / "Python.h" for folder in includes
+                   if folder and (Path(folder) / "Python.h").is_file()), None)
+    if header is None:
+        raise RuntimeError("Python.h missing; use the uv-managed Python 3.12.3 environment")
+    for module, distribution in ENV_PACKAGES:
+        try:
+            import_module(module)
+        except (ImportError, OSError, RuntimeError) as exc:
+            raise RuntimeError(f"Cannot import {module} ({distribution}): {exc}") from exc
+    try:
+        processor = import_module("transformers").Gemma4UnifiedProcessor
+    except (AttributeError, ImportError, OSError, RuntimeError) as exc:
+        raise RuntimeError(f"Gemma4UnifiedProcessor import failed: {exc}") from exc
+    return {"python_header": str(header), "processor": processor.__name__,
+            "packages": {distribution: version(distribution) for _, distribution in ENV_PACKAGES}}
+
+
+def check_triton_driver():
+    """Initialize NVIDIA's Triton driver utility and exercise the compiled binding."""
+    try:
+        active_driver = import_module("triton.runtime").driver.active
+        active_driver.utils.get_device_properties(active_driver.get_current_device())
+    except (AttributeError, ImportError, OSError, RuntimeError, SubprocessError, ValueError) as exc:
+        raise RuntimeError(f"Triton NVIDIA driver build or initialization failed: {exc}") from exc
 
 
 def encode_dialogue(processor, messages):
@@ -44,24 +82,25 @@ def encode_dialogue(processor, messages):
 
 
 def gpu_check():
+    report = check_environment()
     import torch
     import bitsandbytes as bnb
 
     if torch.cuda.device_count() != 1 or torch.cuda.get_device_capability(0) != (12, 0):
         raise RuntimeError("Expose exactly one supported Blackwell device via CUDA_VISIBLE_DEVICES")
+    check_triton_driver()
     probe = torch.ones((2, 128), device="cuda", dtype=torch.bfloat16, requires_grad=True)
     layer = bnb.nn.Linear4bit(128, 64, compute_dtype=torch.bfloat16, quant_type="nf4").to("cuda")
     layer(probe).float().sum().backward()
     torch.cuda.synchronize()
-    report = {name: version(name) for name in ("torch", "transformers", "peft", "trl", "bitsandbytes")}
-    report.update(cuda=torch.version.cuda, card=torch.cuda.get_device_name(0),
+    report.update(triton_driver="passed", cuda=torch.version.cuda, card=torch.cuda.get_device_name(0),
                   vram_bytes=torch.cuda.get_device_properties(0).total_memory)
     print(json.dumps(report))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("gpu-check", "lengths", "train"))
+    parser.add_argument("action", choices=("env-check", "gpu-check", "lengths", "train"))
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--data", type=Path)
     parser.add_argument("--output", type=Path)
@@ -74,6 +113,9 @@ def main():
     for key in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_DATASETS_OFFLINE",
                 "HF_HUB_DISABLE_TELEMETRY"):
         os.environ[key] = "1"
+    if args.action == "env-check":
+        print(json.dumps(check_environment()))
+        return
     if args.action == "gpu-check":
         gpu_check()
         return
@@ -89,6 +131,8 @@ def main():
         if args.environment_pilot and args.steps != 10:
             parser.error("Environment pilot is limited to exactly ten steps")
         if not args.environment_pilot:
+            from .export_gemma_dialogue import export_for_gemma
+
             approval = export_for_gemma(args.data)
             if approval["pending"] or not approval["approved"]:
                 parser.error("Every dialogue must have independent review and release approval")
@@ -100,7 +144,11 @@ def main():
         parser.error("Expected the Gemma 4 Unified checkpoint")
     processor = AutoProcessor.from_pretrained(args.snapshot, local_files_only=True, trust_remote_code=False)
     encoded = {}
-    splits = SPLITS if args.action == "lengths" and not args.environment_pilot else ("train",)
+    splits = ("train",)
+    if args.action == "lengths" and not args.environment_pilot:
+        from .validate_dialogue import SPLITS
+
+        splits = SPLITS
     for split in splits:
         records = environment_fixture() if args.environment_pilot else [
             json.loads(line) for line in (args.data / f"{split}.jsonl").read_text(encoding="utf-8").splitlines()
