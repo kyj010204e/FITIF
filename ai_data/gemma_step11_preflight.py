@@ -217,19 +217,33 @@ def main():
         command.add_argument("--output", type=Path, required=True)
         command.add_argument("--reserved-gpu-confirmed", action="store_true", required=True)
     sub.choices["baseline"].add_argument("--requests", type=Path, required=True)
+    sub.choices["baseline"].add_argument("--adapter", type=Path)
+    sub.choices["baseline"].add_argument("--adapter-sha256")
     sub.choices["vram"].add_argument("--target", type=int, choices=(512, 768, 1024), required=True)
     args = parser.parse_args()
     if args.output.exists() or not args.output.parent.is_dir():
         parser.error("Output requires an existing private parent and a new filename")
     if args.action == "baseline":
         requests = load_requests(args.requests)
+        if bool(args.adapter) != bool(args.adapter_sha256):
+            parser.error("Provide both adapter and operator-approved adapter SHA-256")
+        if args.adapter:
+            with (args.adapter / "adapter_model.safetensors").open("rb") as stream:
+                if file_digest(stream, "sha256").hexdigest() != args.adapter_sha256:
+                    parser.error("Adapter checksum mismatch")
     torch, processor, model = load_model(args.snapshot)
     if args.action == "baseline":
+        if args.adapter:
+            from peft import PeftModel
+
+            model = PeftModel.from_pretrained(model, args.adapter, local_files_only=True, is_trainable=False)
         outputs = list(generate_responses(torch, processor, model, requests))
         result = {"requests_sha256": EVALUATION_SHA["evaluation_requests_100.jsonl"],
                   "output_rule_sha256": sha256(OUTPUT_RULE.encode()).hexdigest(),
                   "max_new_tokens": MAX_NEW_TOKENS, "do_sample": False,
                   "responses": outputs, "scores": score_responses(outputs)}
+        if args.adapter:
+            result["adapter_sha256"] = args.adapter_sha256
     else:
         result = memory_probe(torch, processor, model, args.target)
     result.update(weight_sha256=WEIGHT_SHA, expected_revision=REVISION)

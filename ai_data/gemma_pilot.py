@@ -52,6 +52,13 @@ def check_triton_driver():
 
 
 def encode_dialogue(processor, messages):
+    start = bool(messages and messages[0]["role"] == "system")
+    dialogue = messages[start:]
+    if (not dialogue or len(dialogue) % 2 or
+            any(msg["role"] != ("user" if i % 2 == 0 else "assistant")
+                for i, msg in enumerate(dialogue))):
+        raise ValueError("Expected alternating user and assistant turns after an optional system message")
+
     def render(turns, generation=False):
         return processor.apply_chat_template(
             turns, tokenize=False, add_generation_prompt=generation, enable_thinking=False,
@@ -59,7 +66,9 @@ def encode_dialogue(processor, messages):
 
     rendered = render(messages)
     spans = []
-    for i in range(1, len(messages), 2):
+    for i, message in enumerate(messages):
+        if message["role"] != "assistant":
+            continue
         # Gemma's inference prompt adds an empty thought channel that the supervised turn omits.
         prefix = render(messages[:i], True).removesuffix("<|channel>thought\n<channel|>")
         answered = render(messages[:i + 1])

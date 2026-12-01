@@ -52,7 +52,7 @@ def confirm_measurement(body: Confirmation, response: Response, member: dict = D
     return save_confirmed(owned_member_id(member), body)
 
 
-def planned_measurement(text, owner):
+def measurement_planner_messages(text):
     instruction = (
         'Return exactly one JSON object {"name": ..., "arguments": {...}} or null. No prose. '
         'Read names: read_glucose, read_blood_pressure, summarize_measurements. '
@@ -62,14 +62,29 @@ def planned_measurement(text, owner):
         'Writes require an explicit request and all values stated unambiguously, including the ISO datetime '
         'with offset. Never guess missing inputs, interpret a negated request as a write, or include member IDs.'
     )
-    reply = call_ollama([{"role": "system", "content": instruction}, {"role": "user", "content": text}])
+    return [{"role": "system", "content": instruction}, {"role": "user", "content": text}]
+
+
+def _unique_json_object(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("Duplicate planner JSON key")
+    return value
+
+
+def _invalid_json_constant(_value):
+    raise ValueError("Invalid planner JSON constant")
+
+
+def planned_measurement(text, owner):
+    reply = call_ollama(measurement_planner_messages(text))
     try:
-        value = json.loads(reply)
+        value = json.loads(reply, object_pairs_hook=_unique_json_object, parse_constant=_invalid_json_constant)
         if value is None:
             return None
         call = ToolCall.model_validate(value)
         return execute_tool(owner, call)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {"name": "measurement_tool", "status": "invalid_request"}
     except HTTPException as exc:
         if exc.status_code not in (422, 503):
@@ -146,6 +161,11 @@ def generate_answer(payload: ChatInput, evidence, *, measurement_context=None) -
         "conditions": chunk.application_conditions,
         "reviewed_scope": asdict(chunk.medical_context),
     } for chunk, _ in evidence]
+    return call_ollama(answer_messages(payload, sources, measurement_context=measurement_context))
+
+
+def answer_messages(payload: ChatInput, sources, *, measurement_context=None):
+    """Assemble the exact messages passed to Ollama, without making a request."""
     source_text = json.dumps(sources, ensure_ascii=False, default=sorted)
     observations = ("\n서버 집계 환자 측정 사실(의료 근거 아님, 진단·치료 변경 금지):\n" +
                     json.dumps(measurement_context, ensure_ascii=False)) if measurement_context else ""
@@ -155,7 +175,7 @@ def generate_answer(payload: ChatInput, evidence, *, measurement_context=None) -
     incoming = [{"role": "system", "content": SYSTEM_MESSAGE + "\n서버 검수 근거:\n"
                  + source_text + observations}]
     incoming.extend(message.model_dump() for message in payload.messages)
-    return call_ollama(incoming)
+    return incoming
 
 
 def call_ollama(incoming):

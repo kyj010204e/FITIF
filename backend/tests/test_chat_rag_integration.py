@@ -170,6 +170,26 @@ class ChatRagIntegrationTests(unittest.TestCase):
         lookup.assert_not_called()
         self.assertEqual(self.model.call_count, 1)
 
+    def test_ambiguous_planner_json_is_rejected_before_any_tool_execution(self):
+        cases = (
+            '{"name":"read_blood_pressure","name":"read_glucose","arguments":{"days":7}}',
+            '{"name":"read_glucose","arguments":{},"arguments":{"days":7}}',
+            '{"name":"read_glucose","arguments":{"days":30,"days":7}}',
+            r'{"name":"read_glucose","arguments":{"days":30,"\u0064ays":7}}',
+            '{"name":"read_glucose","arguments":{"days":NaN}}',
+        )
+        for content in cases:
+            with self.subTest(content=content):
+                self.model.reset_mock()
+                self.model.side_effect = [io.StringIO(json.dumps({"message": {"content": content}}))]
+                with patch("backend.routers.gemma_chat.execute_tool") as tool:
+                    response = self.request(use_health_tools=True)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["tool_results"],
+                                 [{"name": "measurement_tool", "status": "invalid_request"}])
+                tool.assert_not_called()
+                self.model.assert_called_once()
+
     def test_model_write_proposes_only_and_separate_authenticated_confirmation_saves(self):
         proposal = {"name": "record_blood_pressure", "arguments": {
             "systolic": 120, "diastolic": 80, "unit": "mmHg", "measured_at": "2025-01-01T00:00:00Z",
