@@ -1,0 +1,101 @@
+
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+} from "react-router";
+
+import { AuthProvider, useAuth } from "./auth/AuthProvider";
+import ProtectedRoute from "./auth/ProtectedRoute";
+import AppLayout from "./layouts/AppLayout";
+
+import LoginPage from "./pages/LoginPage";
+import RegisterPage from "./pages/RegisterPage";
+import HomePage from "./pages/HomePage";
+import HealthRecordsPage, {
+  WearableRegistrationPage,
+} from "./pages/HealthRecordsPage";
+import GlucosePage from "./pages/GlucosePage";
+import ReviewedMedicalDocumentPage from "./pages/ReviewedMedicalDocumentPage";
+import StressPage from "./pages/StressPage";
+import ConditionPage from "./pages/ConditionPage";
+import ChatPage from "./pages/ChatPage";
+import ProfilePage from "./pages/ProfilePage";
+
+
+function StartPage() {
+  const { authStatus } = useAuth();
+
+  // Refresh Token으로 로그인 복구가 끝날 때까지 대기
+  if (authStatus === "loading") {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        style={{
+          display: "flex",
+          minHeight: "100vh",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "#168a73",
+        }}
+      >
+        로그인 상태를 확인하고 있습니다...
+      </div>
+    );
+  }
+
+  // 인증 복구 결과에 따라 이동
+  return (
+    <Navigate
+      to={
+        authStatus === "authenticated"
+          ? "/home"
+          : "/login"
+      }
+      replace
+    />
+  );
+}
+
+
+function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<StartPage />} />
+
+      {/* 누구나 접근 가능한 인증 화면 */}
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/register" element={<RegisterPage />} />
+
+      {/* 인증된 사용자만 접근하는 앱 화면 */}
+      <Route element={<ProtectedRoute />}>
+        <Route element={<AppLayout />}>
+          <Route path="/home" element={<HomePage />} />
+          <Route path="/records" element={<HealthRecordsPage />} />
+          <Route path="/records/glucose" element={<GlucosePage />} />
+          <Route path="/records/stress" element={<StressPage />} />
+          <Route path="/records/condition" element={<ConditionPage />} />
+          <Route path="/glucose" element={<Navigate to="/records/glucose" replace />} />
+          <Route path="/records/documents" element={<ReviewedMedicalDocumentPage />} />
+          <Route path="/records/wearables" element={<WearableRegistrationPage />} />
+          <Route path="/chat" element={<ChatPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+        </Route>
+      </Route>
+
+      <Route path="*" element={<StartPage />} />
+    </Routes>
+  );
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </BrowserRouter>
+  );
+}

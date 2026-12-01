@@ -1,0 +1,6 @@
+/aihub107_results/
+*.zip
+*.wav
+*.csv
+
+kmind_whisper_results/
