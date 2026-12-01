@@ -1,26 +1,24 @@
+"""FITIF 건강정보 조회 및 기록 API."""
 
-"""
-FITIF Health Data API
-
-담당: A파트 (Health Data & Backend)
-
-현재 제공하는 API:
-    GET /                  서버 기본 정보
-    GET /health            서버 실행 상태 확인
-    GET /api/cgm/readings  사용자별 CGM 기록 조회
-
-데이터 출처:
-    PostgreSQL public.cgm_reading_old
-
-주의:
-    현재는 과거 CGM 데이터를 사용하는 개발용 API다.
-    사용자 인증이 없으므로 외부에 공개해서는 안 된다.
-"""
-
-from datetime import datetime
+import json
+import logging
+from datetime import datetime, timezone
+from time import perf_counter
+from uuid import uuid4
 from .routers.glucose import router as glucose_router
+from .routers.auth import (
+    router as auth_router,
+    get_current_member,
+)
+from .routers.glucose_manage import router as glucose_manage_router
+from .routers.gemma_chat import router as gemma_chat_router
+from .routers.stress import router as stress_router
+from .routers.condition import router as condition_router
 import psycopg2
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Depends, Request
+
+from .routers.document_ocr import router as document_ocr_router
+from .routers.document_review import router as document_review_router
 
 # backend 패키지의 DB 연결 함수
 from .database import get_connection
@@ -35,9 +33,62 @@ app = FastAPI(
     description="FITIF 건강정보 조회 및 분석 백엔드",
     version="0.1.0"
 )
+audit_logger = logging.getLogger("uvicorn.error")
+audit_operations = {
+    ("POST", "/api/auth/login"): "auth.login",
+    ("POST", "/api/auth/refresh"): "auth.refresh",
+    ("POST", "/api/chat"): "chat.reply",
+    ("PUT", "/api/stress/today"): "stress.save",
+    ("PUT", "/api/condition/today"): "condition.save",
+    ("GET", "/api/cgm/readings"): "glucose.readings",
+    ("POST", "/api/documents/ocr"): "document.ocr",
+    ("POST", "/api/documents/review/matches"): "document.review.matches",
+    ("POST", "/api/documents/review"): "document.review.save",
+}
+
+
+@app.middleware("http")
+async def audit_api_request(request: Request, call_next):
+    if not request.url.path.startswith("/api/"):
+        return await call_next(request)
+
+    request_id = uuid4().hex
+    started = perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        route = getattr(request.scope.get("route"), "path", None)
+        key = (request.method, route or request.url.path)
+        path = route or (request.url.path if key in audit_operations else "unmatched")
+        error_code = f"HTTP_{status}" if status >= 400 else None
+        if status == 404 and route is None:
+            error_code = "ROUTE_NOT_FOUND"
+        audit_logger.info(json.dumps({
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "request_id": request_id,
+            "user_id": getattr(request.state, "audit_user_id", None),
+            "operation": getattr(request.state, "audit_operation", None)
+            or audit_operations.get(key, f"{request.method} {path}"),
+            "path": path,
+            "status": status,
+            "error_code": error_code,
+            "duration_ms": round((perf_counter() - started) * 1000),
+        }, ensure_ascii=False))
+
+
 # 사용자 수동 혈당 저장 API 등록
 app.include_router(glucose_router)
-
+app.include_router(auth_router)
+app.include_router(glucose_manage_router)
+app.include_router(stress_router)
+app.include_router(condition_router)
+app.include_router(gemma_chat_router)
+app.include_router(document_ocr_router)
+app.include_router(document_review_router)
 # ==============================================
 # 2. 기본 API
 # ==============================================
@@ -74,26 +125,14 @@ def health_check():
 
 @app.get("/api/cgm/readings")
 def get_cgm_readings(
-    member_id: int = Query(
-        ...,
-        ge=1,
-        description="혈당 기록을 조회할 사용자 ID"
-    ),
-    start_at: datetime | None = Query(
-        default=None,
-        description="조회 시작 시각 (시간대 포함)"
-    ),
-    end_at: datetime | None = Query(
-        default=None,
-        description="조회 종료 시각 (시간대 포함)"
-    ),
-    limit: int = Query(
-        default=100,
-        ge=1,
-        le=500,
-        description="최대 조회 건수 (1~500)"
-    )
+    member: dict = Depends(get_current_member),
+    start_at: datetime | None = Query(default=None),
+    end_at: datetime | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
 ):
+    # JWT에서 확인한 사용자 ID
+    member_id = member["member_id"]
+
     """
     특정 사용자의 CGM 혈당 기록을 조회한다.
 
