@@ -58,6 +58,7 @@ def mock_model(request, **_):
     messages = json.loads(request.data)["messages"]
     last = messages[-1]["content"]
     if "Return exactly one JSON" in messages[0]["content"]:
+        last = json.loads(last)["request"]
         content = json.dumps({"name": "read_blood_pressure", "arguments": {"days": 7}} if last == "기록과 의료 근거"
                              else {"name": "record_blood_pressure", "arguments": {
                                  "systolic": 126, "diastolic": 79, "unit": "mmHg",
@@ -100,7 +101,8 @@ def exercise_api(app, connect, key):
                               "exp": datetime.now(timezone.utc) - timedelta(seconds=1)}, key, algorithm=JWT_ALGORITHM)
         assert client.get(base, headers={"Authorization": "Bearer " + expired}).status_code == 401
         result = client.post("/api/chat", headers=other, json={"use_health_tools": True,
-                             "messages": [{"role": "user", "content": "합성 기록 요청"}]})
+                             "messages": [{"role": "user", "content":
+                                 "혈압 126/79 mmHg를 2025-01-01T09:00:00+09:00 측정 기록으로 저장해 주세요."}]})
         tool = result.json()["tool_results"][0]
         body = {"proposal": tool["proposal"], "token": tool["token"], "confirmed": True}
         endpoint = "/api/chat/measurements/confirm"

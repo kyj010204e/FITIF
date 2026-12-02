@@ -93,6 +93,21 @@ class MeasurementToolsTests(TestCase):
         self.assertIn("ON CONFLICT", cursor.execute.call_args_list[0].args[0])
         self.assertEqual(cursor.execute.call_args_list[1].args[1], (101, "receipt"))
 
+    def test_two_windows_and_reject_untrusted_read_arguments(self):
+        with patch("backend.measurement_tools.load_summary", return_value={}) as read:
+            execute_tool(101, ToolCall(name="read_glucose", arguments={"days": [7, 30], "source": "cgm"}))
+            self.assertEqual(read.call_args.kwargs["days"], (7, 30))
+            self.assertEqual(read.call_args.kwargs["sources"], ("cgm",))
+            for name, arguments in (
+                ("read_glucose", {"days": [7, 7]}), ("read_glucose", {"days": [7, 13]}),
+                ("read_glucose", {"days": ["7", 30]}), ("read_glucose", {"days": True}),
+                ("read_glucose", {"days": [7, 30], "member_id": 102}),
+                ("summarize_measurements", {"source": "cgm"}),
+            ):
+                with self.subTest(arguments=arguments), self.assertRaises(HTTPException):
+                    execute_tool(101, ToolCall(name=name, arguments=arguments))
+            self.assertEqual(read.call_count, 1)
+
     def test_measurement_write_failure_leaves_receipt_in_same_rollback_scope(self):
         import psycopg2
         from unittest.mock import MagicMock

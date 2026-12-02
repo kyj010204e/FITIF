@@ -15,6 +15,7 @@ from .auth import get_current_member, owned_member_id
 from ..chat_knowledge import ChatKnowledge
 from ..local_http import local_opener, loopback_base
 from ..ollama_runtime import OllamaSettings, ensure_model_ready
+from ..measurement_planner import constrain_call, input_disposition, planner_messages, prior_user_turns
 from ..measurement_tools import Confirmation, ToolCall, execute_tool, minimized_context, save_confirmed
 from ..patient_context import load_measurement_history, load_patient_context
 
@@ -56,6 +57,7 @@ def confirm_measurement(body: Confirmation, response: Response, member: dict = D
 
 
 def measurement_planner_messages(text):
+    """Preserve the frozen STEP 11 measurement-planner training prompt."""
     instruction = (
         'Return exactly one JSON object {"name": ..., "arguments": {...}} or null. No prose. '
         'Read names: read_glucose, read_blood_pressure, summarize_measurements. '
@@ -79,13 +81,13 @@ def _invalid_json_constant(_value):
     raise ValueError("Invalid planner JSON constant")
 
 
-def planned_measurement(text, owner):
-    reply = call_ollama(measurement_planner_messages(text))
+def planned_measurement(text, owner, history=()):
+    reply = call_ollama(planner_messages(text, history))
     try:
         value = json.loads(reply, object_pairs_hook=_unique_json_object, parse_constant=_invalid_json_constant)
         if value is None:
             return None
-        call = ToolCall.model_validate(value)
+        call = constrain_call(ToolCall.model_validate(value), text, history)
         return execute_tool(owner, call)
     except (ValueError, RecursionError):
         return {"name": "measurement_tool", "status": "invalid_request"}
@@ -105,11 +107,15 @@ def chat(
     response.headers["Cache-Control"] = "no-store"
     owner = owned_member_id(member)
     tools = []
+    text = payload.messages[-1].content
+    disposition = input_disposition(text) if payload.use_health_tools or payload.include_measurements else None
     if payload.use_health_tools:
-        tool = planned_measurement(payload.messages[-1].content, owner)
+        tool = ({"name": "measurement_tool",
+                 "status": "invalid_request" if disposition == "other_owner" else disposition}
+                if disposition else planned_measurement(text, owner, prior_user_turns(payload.messages)))
         if tool is not None:
             tools.append(tool)
-    if payload.include_measurements:
+    if payload.include_measurements and disposition is None:
         try:
             context = load_measurement_history(owner, limit=3)
         except HTTPException as exc:
@@ -124,6 +130,14 @@ def chat(
         "evidence_status": "insufficient_evidence", "citations": [], "missing_fields": [],
         "tool_results": tools,
     }
+    if disposition == "clarification_required":
+        return {**insufficient, "answer": "어떤 기록인지, 측정값과 단위, 측정 시각을 다시 말씀해 주시겠어요?"}
+    if disposition == "cancelled":
+        return {**insufficient, "answer": "측정 기록 요청을 중단했습니다."}
+    if disposition == "other_owner":
+        return {**insufficient, "answer": "로그인한 회원 본인의 기록만 조회할 수 있습니다."}
+    if disposition == "unsupported_period":
+        return {**insufficient, "answer": "최근 7일 또는 30일 중 어느 기간의 기록을 볼까요?"}
     if any(tool["status"] == "confirmation_required" for tool in tools):
         return {**insufficient, "answer": "저장 제안의 값·단위·시각을 확인해 주세요. 아직 저장하지 않았습니다."}
     action = explicit_action(payload.messages[-1].content, payload.context)

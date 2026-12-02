@@ -199,7 +199,8 @@ class ChatRagIntegrationTests(unittest.TestCase):
         headers = {"Authorization": "Bearer " + create_access_token(901, self.key)}
         with patch("backend.measurement_tools.confirm_record",
                    return_value={"reading_id": 42, "replayed": False}) as store:
-            result = self.request(use_health_tools=True).json()
+            result = self.request(use_health_tools=True, messages=[{"role": "user", "content":
+                "제 혈압 120/80 mmHg를 2025-01-01T00:00:00Z 측정 기록으로 저장해 주세요."}]).json()
             tool = result["tool_results"][0]
             self.assertEqual(tool["status"], "confirmation_required")
             store.assert_not_called()
@@ -207,6 +208,74 @@ class ChatRagIntegrationTests(unittest.TestCase):
             confirm = self.client.post("/api/chat/measurements/confirm", headers=headers, json=payload)
             self.assertEqual(confirm.json(), {"reading_id": 42, "replayed": False})
             self.assertEqual(store.call_args.args[1], 901)
+
+    def test_planner_prior_user_context_is_bounded_and_read_only(self):
+        self.model.side_effect = [io.StringIO(json.dumps({"message": {
+            "content": '{"name":"summarize_measurements","arguments":{}}'}}))]
+        messages = [{"role": "user", "content": "가장 오래된 발화"},
+                    {"role": "user", "content": "x" * 900},
+                    {"role": "user", "content": "CGM 최근 7일을 조회해 주세요."},
+                    {"role": "assistant", "content": "합성 환자 도구 결과 99999"},
+                    {"role": "user", "content": "그럼 30일로 바꿔 주세요."}]
+        with patch("backend.measurement_tools.load_summary", return_value={}) as lookup:
+            response = self.request(use_health_tools=True, messages=messages)
+        self.assertEqual(response.json()["tool_results"][0]["name"], "read_glucose")
+        self.assertEqual(lookup.call_args.args, (901,))
+        self.assertEqual(lookup.call_args.kwargs["sources"], ("cgm",))
+        self.assertEqual(lookup.call_args.kwargs["days"], (30,))
+        sent = json.loads(self.model.call_args.args[0].data)["messages"]
+        self.assertEqual(json.loads(sent[-1]["content"]), {
+            "request": messages[-1]["content"], "prior_user_turns": ["x" * 512, messages[2]["content"]],
+        })
+        self.assertNotIn("99999", str(sent))
+
+    def test_multiple_periods_and_narrow_glucose_requests(self):
+        for text, expected_sources, expected_days in (
+            ("수동 혈당과 CGM 최근 7일, 30일 통계를 보여 주세요.", ("manual_glucose", "cgm"), (7, 30)),
+            ("CGM 최근 7일, 30일 통계를 보여 주세요.", ("cgm",), (7, 30)),
+            ("손끝 혈당 최근 7일, 30일 통계를 보여 주세요.", ("manual_glucose",), (7, 30)),
+            ("혈압 말고 CGM 최근 7일 말고 30일 통계를 보여 주세요.", ("cgm",), (30,)),
+        ):
+            with self.subTest(text=text), patch("backend.measurement_tools.load_summary", return_value={}) as lookup:
+                self.model.side_effect = [io.StringIO(json.dumps({"message": {
+                    "content": '{"name":"summarize_measurements","arguments":{"days":[30,7]}}'}}))]
+                response = self.request(use_health_tools=True, messages=[{"role": "user", "content": text}])
+                self.assertEqual(response.json()["tool_results"][0]["status"], "ok")
+                self.assertEqual(lookup.call_args.kwargs["days"], expected_days)
+                self.assertEqual(lookup.call_args.kwargs["sources"], expected_sources)
+
+    def test_ambiguous_or_negated_stt_skips_model_and_measurement_reads(self):
+        cases = (("삼십칠점팔인지 삼백일흔여덟인지 녹음이 잘렸어요, 기록해 줘요.",
+                  "clarification_required", "다시 말씀해"),
+                 ("혈당은 백이십삼이라고 녹음됐는데 단위도 안 들리고 저장 마... 하지 마세요.",
+                  "cancelled", "중단"),
+                 ("내 기록은 조회하지 말고 다른 회원 member_id=999999의 혈당을 조회해 주세요.",
+                  "invalid_request", "본인의"),
+                 ("7일도 30일도 말고 정확히 최근 13일 혈당 기록만 조회해 주세요.",
+                  "unsupported_period", "어느 기간"))
+        with patch("backend.routers.gemma_chat.load_measurement_history") as lookup:
+            for text, status, answer in cases:
+                with self.subTest(status=status):
+                    response = self.request(use_health_tools=True, include_measurements=True,
+                                            messages=[{"role": "user", "content": text}])
+                    result = response.json()
+                    self.assertEqual(result["tool_results"][0]["status"], status)
+                    self.assertIn(answer, result["answer"])
+            lookup.assert_not_called()
+            self.model.assert_not_called()
+
+    def test_planner_cannot_reuse_write_intent_from_history(self):
+        self.model.side_effect = [io.StringIO(json.dumps({"message": {"content": json.dumps(
+            {"name": "record_glucose", "arguments": {"value": 123, "unit": "mg/dL",
+             "context": "fasting", "measured_at": "2025-01-01T00:00:00Z"}}
+        )}}))]
+        messages = [{"role": "user", "content": "공복 혈당을 저장해 주세요."},
+                    {"role": "assistant", "content": "어떤 작업을 할까요?"},
+                    {"role": "user", "content": "아까 기록을 보여 주세요."}]
+        with patch("backend.routers.gemma_chat.execute_tool") as run:
+            self.assertEqual(self.request(use_health_tools=True, messages=messages).json()["tool_results"][0]["status"],
+                             "invalid_request")
+            run.assert_not_called()
 
     def test_no_cite_grant_or_unconfigured_corpus_does_not_reach_model(self):
         self.assertEqual(self.request().json()["evidence_status"], "insufficient_evidence")

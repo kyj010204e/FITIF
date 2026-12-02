@@ -45,6 +45,24 @@ class ReadArgs(StrictObject):
         return self
 
 
+class ServiceReadArgs(StrictObject):
+    days: Annotated[int, Field(strict=True)] | list[Annotated[int, Field(strict=True)]] | None = None
+    source: Literal["manual_glucose", "cgm"] | None = None
+
+    @model_validator(mode="after")
+    def validate_days(self):
+        if self.days is None or self.days in (7, 30, [7, 30], [30, 7]):
+            return self
+        raise ValueError("invalid window")
+
+
+def service_read_args(call):
+    args = ServiceReadArgs.model_validate(call.arguments)
+    if "source" in args.model_fields_set and call.name != "read_glucose":
+        raise ValueError("source filter is only supported for read_glucose")
+    return args
+
+
 class WriteArgs(StrictObject):
     measured_at: AwareDatetime
 
@@ -121,11 +139,13 @@ def execute_tool(member_id, call, *, now=None):
     now = now or datetime.now(timezone.utc)
     if call.name in READS:
         try:
-            args = ReadArgs.model_validate(call.arguments)
-        except ValidationError:
+            args = service_read_args(call)
+        except ValueError:
             raise HTTPException(422, "조회 기간을 확인해 주세요.") from None
+        days = (args.days,) if isinstance(args.days, int) else (7, 30)
+        sources = (args.source,) if args.source else READS[call.name]
         return {"name": call.name, "status": "ok", "data": load_summary(
-            member_id, sources=READS[call.name], days=(args.days,) if args.days else (7, 30), now=now)}
+            member_id, sources=sources, days=days, now=now)}
     values = _write_values(call, now)
     canonical = {key: str(value.normalize()) if isinstance(value, Decimal) else str(value)
                  for key, value in values.items()}
