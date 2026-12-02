@@ -56,12 +56,14 @@ def install(root):
         raise SystemExit("기존 OCR 코드에서 찾지 못한 파일: " + ", ".join(missing))
     source = api.read_text(encoding="utf-8")
     updated = patch_api(source)
-    helper = Path(__file__).resolve().parent / "gpu/scripts/review_fields.py"
+    helper = Path(__file__).resolve().parents[1] / "scripts/review_fields.py"
     ast.parse(helper.read_text(encoding="utf-8"))
     if source != updated:
         saved = api.with_name(f"api.py.before_review_fields.{datetime.now():%Y%m%d_%H%M%S_%f}")
         shutil.copy2(api, saved)
-    shutil.copyfile(helper, root / "scripts/review_fields.py")
+    target = root / "scripts/review_fields.py"
+    if helper != target.resolve():
+        shutil.copyfile(helper, target)
     if source != updated:
         api.write_text(updated, encoding="utf-8")
     print("OCR API에 기존 처방·진단 추출기 연결 완료. 기존 OCR 프로세스를 재시작해 주세요.")

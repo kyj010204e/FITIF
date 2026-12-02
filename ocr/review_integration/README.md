@@ -1,8 +1,13 @@
 # GPU OCR 검수 후보 연동
 
-기존 5090 OCR 프로젝트에 `api.py`, `scripts/ocr_runner.py`, `scripts/export_json.py`, `scripts/image_quality_v3.py`와 의료문서 추출기인 `scripts/document_renderer.py`, `scripts/extract_medical_fields.py`, `scripts/extract_visit_date.py`가 필요하다. 의료문서 추출기는 현재 운영 중인 OCR 프로젝트의 파일을 사용한다.
+이 저장소의 `ocr/`에 OCR 실행기, 이미지 품질 검사, 진단·처방 추출기가 포함되어 있다. 5090에서 PaddleOCR-VL GPU 환경과 OCR 서비스 토큰을 설정한 상태로 `ocr/`에서 API를 실행한다. GPU 환경에는 PaddleOCR, Pillow, NumPy, OpenCV, Beautiful Soup이 필요하고, FastAPI와 Uvicorn 버전은 `ocr/requirements-api.txt`에 있다.
 
-이 저장소의 `ocr/api.py`에는 기존 OCR 러너 호출, 이미지 방향·RGB 정규화, 요청별 임시 파일 처리, 서비스 토큰 검증 코드가 들어 있다. 설치 스크립트는 기존 GPU 프로젝트의 API 응답에 추출 후보를 추가한다.
+```bash
+cd ocr
+"$HOME/paddle-ocr/.venv/bin/python" -m uvicorn api:app --host 127.0.0.1 --port 18501
+```
+
+별도 GPU 프로젝트에서 기존 API에 검수 후보를 연결할 때는 저장소 루트에서 설치 스크립트를 실행한다.
 
 ```bash
 "$HOME/paddle-ocr/.venv/bin/python" ocr/review_integration/install_ocr_gpu.py "$HOME/fitif-ocr"
