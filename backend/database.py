@@ -90,3 +90,11 @@ def _connect(**connection_options):
 
         **connection_options,
     )
+
+
+def cgm_relation() -> str:
+    """Select one administrator-verified CGM relation for all API reads."""
+    configured = os.getenv("FITIF_CGM_RELATION", "cgm_reading_old")
+    if configured not in {"cgm_reading_old", "cgm_reading"}:
+        raise ValueError("Unsupported FITIF_CGM_RELATION")
+    return f"public.{configured}"

@@ -17,16 +17,24 @@ FITIF Health Data API
     현재 회원의 인증된 세션에서만 조회할 수 있다.
 """
 
-from datetime import datetime
+import json
+import logging
+from datetime import datetime, timezone
+from time import perf_counter
+from uuid import uuid4
 
 import psycopg2
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 
 # backend 패키지의 DB 연결 함수
-from .database import get_connection
+from .database import cgm_relation, get_connection
 from .routers.auth import get_current_member, owned_member_id, router as auth_router
 from .routers.gemma_chat import router as gemma_chat_router
 from .routers.measurements import router as measurement_router
+from .routers.condition import router as condition_router
+from .routers.stress import router as stress_router
+from .routers.document_ocr import router as document_ocr_router
+from .routers.document_review import router as document_review_router
 from ocr_loader.ocr_router import router as ocr_router
 
 
@@ -39,10 +47,62 @@ app = FastAPI(
     description="FITIF 건강정보 조회 및 분석 백엔드",
     version="0.1.0"
 )
+audit_logger = logging.getLogger("uvicorn.error")
+audit_operations = {
+    ("POST", "/api/auth/login"): "auth.login",
+    ("POST", "/api/auth/refresh"): "auth.refresh",
+    ("POST", "/api/chat"): "chat.reply",
+    ("PUT", "/api/stress/today"): "stress.save",
+    ("PUT", "/api/condition/today"): "condition.save",
+    ("GET", "/api/cgm/readings"): "glucose.readings",
+    ("POST", "/api/documents/ocr"): "document.ocr",
+    ("POST", "/api/documents/review/matches"): "document.review.matches",
+    ("POST", "/api/documents/review"): "document.review.save",
+}
+
+
+@app.middleware("http")
+async def audit_api_request(request: Request, call_next):
+    if not request.url.path.startswith("/api/"):
+        return await call_next(request)
+
+    request_id = uuid4().hex
+    started = perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        route = getattr(request.scope.get("route"), "path", None)
+        key = (request.method, route or request.url.path)
+        path = route or (request.url.path if key in audit_operations else "unmatched")
+        error_code = f"HTTP_{status}" if status >= 400 else None
+        if status == 404 and route is None:
+            error_code = "ROUTE_NOT_FOUND"
+        audit_logger.info(json.dumps({
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "request_id": request_id,
+            "user_id": getattr(request.state, "audit_user_id", None),
+            "operation": getattr(request.state, "audit_operation", None)
+            or audit_operations.get(key, f"{request.method} {path}"),
+            "path": path,
+            "status": status,
+            "error_code": error_code,
+            "duration_ms": round((perf_counter() - started) * 1000),
+        }, ensure_ascii=False))
+
+
+
 app.include_router(auth_router)
 app.include_router(gemma_chat_router)
 app.include_router(measurement_router)
 app.include_router(ocr_router)
+app.include_router(condition_router)
+app.include_router(stress_router)
+app.include_router(document_ocr_router)
+app.include_router(document_review_router)
 
 
 # ==============================================
@@ -171,14 +231,14 @@ def get_cgm_readings(
                     # 사용자가 입력한 값을 SQL 문자열에
                     # 직접 연결하지 않아 SQL Injection을 방지한다.
                     cursor.execute(
-                        """
+                        f"""
                         SELECT
                             reading_id,
                             measured_at,
                             glucose_mg_dl,
                             device,
                             is_interpolated
-                        FROM public.cgm_reading_old
+                        FROM {cgm_relation()}
                         WHERE member_id = %s
 
                           -- 시작 시각이 없으면 조건 생략
@@ -215,7 +275,7 @@ def get_cgm_readings(
             # 오류 발생 여부와 관계없이 연결을 닫는다.
             conn.close()
 
-    except psycopg2.Error as exc:
+    except (psycopg2.Error, ValueError, RuntimeError) as exc:
         # DB 내부 오류나 접속정보를 사용자에게 노출하지 않는다.
         raise HTTPException(
             status_code=503,

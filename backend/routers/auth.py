@@ -19,6 +19,7 @@ from fastapi import (
     Depends,
     HTTPException,
     Request,
+    Response,
     status,
 )
 from fastapi.exceptions import RequestValidationError
@@ -29,6 +30,7 @@ from pydantic import BaseModel, Field, field_validator
 from pwdlib import PasswordHash
 
 from ..database import get_connection, get_write_connection
+from ..refresh_tokens import create_refresh_session, rotate_refresh_session, revoke_refresh_session
 
 
 class AuthValidationRoute(APIRoute):
@@ -65,6 +67,76 @@ JWT_ALGORITHM = "HS256"
 JWT_ISSUER = "fitif-api"
 JWT_AUDIENCE = "fitif-web"
 JWT_EXPIRE_MINUTES = 30
+
+REFRESH_COOKIE_NAME = "fitif_refresh_token"
+REFRESH_COOKIE_PATH = "/api/auth"
+
+# 개발 환경에서는 localhost HTTP를 사용한다.
+# 운영 환경에서는 반드시 HTTPS + Secure 쿠키 사용.
+COOKIE_SECURE = (
+    os.getenv("FITIF_ENV", "production").lower()
+    != "development"
+)
+
+# 인증 API에 요청할 수 있는 프론트엔드 출처
+# 운영 배포 전 실제 서비스 주소로 설정해야 한다.
+AUTH_ALLOWED_ORIGINS = {
+    origin.strip()
+    for origin in os.getenv(
+        "AUTH_ALLOWED_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if origin.strip()
+}
+
+
+def verify_auth_origin(request: Request) -> None:
+    """
+    쿠키를 사용하는 인증 요청의 출처를 검증한다.
+
+    Origin 헤더가 없거나 허용 목록에 없으면 거부한다.
+    """
+    origin = request.headers.get("origin")
+
+    if origin not in AUTH_ALLOWED_ORIGINS:
+        raise HTTPException(
+            status_code=403,
+            detail="허용되지 않은 요청 출처입니다.",
+        )
+
+
+def set_refresh_cookie(
+    response: Response,
+    token: str,
+    expires_at: datetime,
+) -> None:
+    """HttpOnly Refresh Token 쿠키를 설정한다."""
+
+    seconds_remaining = int(
+        (expires_at - datetime.now(timezone.utc)).total_seconds()
+    )
+
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=token,
+        max_age=max(0, seconds_remaining),
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="lax",
+        path=REFRESH_COOKIE_PATH,
+    )
+
+
+def clear_refresh_cookie(response: Response) -> None:
+    """Refresh Token 쿠키를 삭제한다."""
+
+    response.delete_cookie(
+        key=REFRESH_COOKIE_NAME,
+        path=REFRESH_COOKIE_PATH,
+        secure=COOKIE_SECURE,
+        httponly=True,
+        samesite="lax",
+    )
 
 
 # ------------------------------------------
@@ -325,7 +397,11 @@ def register(data: RegisterRequest):
 # ------------------------------------------
 
 @router.post("/login")
-def login(data: LoginRequest):
+def login(data: LoginRequest, request: Request, response: Response):
+    origin = request.headers.get("origin")
+    if origin is not None:
+        verify_auth_origin(request)
+    response.headers["Cache-Control"] = "no-store"
     secret = get_jwt_secret()
 
     try:
@@ -377,6 +453,12 @@ def login(data: LoginRequest):
         )
 
     token = create_access_token(member_id, secret)
+    if origin is not None:
+        try:
+            refresh_token, expires_at = create_refresh_session(member_id)
+        except (psycopg2.Error, RuntimeError, ValueError):
+            raise HTTPException(503, "로그인 세션을 생성하지 못했습니다.") from None
+        set_refresh_cookie(response, refresh_token, expires_at)
 
     return {
         "access_token": token,
@@ -394,3 +476,85 @@ def get_me(
     member: dict = Depends(get_current_member),
 ):
     return member
+
+
+@router.post("/refresh")
+def refresh_login(
+    request: Request,
+    response: Response,
+):
+    verify_auth_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+
+    refresh_token = request.cookies.get(
+        REFRESH_COOKIE_NAME
+    )
+
+    if not refresh_token:
+        raise unauthorized()
+
+    try:
+        secret = get_jwt_secret()
+        result = rotate_refresh_session(refresh_token)
+    except (psycopg2.Error, RuntimeError, ValueError) as exc:
+        logger.error(
+            "Refresh DB error: SQLSTATE=%s",
+            getattr(exc, "pgcode", None),
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="로그인 복구 중 DB 오류가 발생했습니다.",
+        ) from exc
+
+    if result is None:
+        raise unauthorized()
+
+    new_token, expires_at, member_id = result
+
+    # 새로운 Refresh Token 쿠키로 교체
+    set_refresh_cookie(
+        response,
+        new_token,
+        expires_at,
+    )
+
+    # 기존과 동일한 Access Token 발급
+    return {
+        "access_token": create_access_token(member_id, secret),
+        "token_type": "bearer",
+        "expires_in": JWT_EXPIRE_MINUTES * 60,
+    }
+
+
+# ------------------------------------------
+# 7. 로그아웃
+# ------------------------------------------
+
+@router.post("/logout", status_code=204)
+def logout(
+    request: Request,
+    response: Response,
+):
+    verify_auth_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+
+    refresh_token = request.cookies.get(
+        REFRESH_COOKIE_NAME
+    )
+
+    if refresh_token:
+        try:
+            revoke_refresh_session(refresh_token)
+        except (psycopg2.Error, RuntimeError, ValueError) as exc:
+            logger.error(
+                "Logout DB error: SQLSTATE=%s",
+                getattr(exc, "pgcode", None),
+            )
+            raise HTTPException(
+                status_code=503,
+                detail="로그아웃 처리 중 DB 오류가 발생했습니다.",
+            ) from exc
+
+    clear_refresh_cookie(response)
+    response.status_code = 204
+    return None

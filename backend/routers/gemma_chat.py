@@ -10,6 +10,7 @@ from urllib.request import Request
 from fastapi import APIRouter, Depends, HTTPException, Request as IncomingRequest, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from .checkin_action import HealthAction, action_reply, explicit_action
 from .auth import get_current_member, owned_member_id
 from ..chat_knowledge import ChatKnowledge
 from ..local_http import local_opener, loopback_base
@@ -36,6 +37,7 @@ class ChatInput(BaseModel):
 
     messages: Annotated[list[ChatMessage], Field(min_length=1, max_length=11)]
     include_measurements: Annotated[bool, Field(strict=True)] = False
+    context: HealthAction | None = None
     use_health_tools: Annotated[bool, Field(strict=True)] = False
 
 
@@ -123,6 +125,9 @@ def chat(
     }
     if any(tool["status"] == "confirmation_required" for tool in tools):
         return {**insufficient, "answer": "저장 제안의 값·단위·시각을 확인해 주세요. 아직 저장하지 않았습니다."}
+    action = explicit_action(payload.messages[-1].content, payload.context)
+    if action is not None:
+        return {**insufficient, **action_reply(action)}
     if not isinstance(knowledge, ChatKnowledge):
         return insufficient
     questions = knowledge.plan_questions(payload.messages[-1].content)

@@ -45,9 +45,12 @@ const server = createServer(async (req, res) => {
       const query = new URL(req.url, "http://127.0.0.1").search;
       const upstream = await fetch("http://127.0.0.1:" + upstreamPort + pathname + query, {
         method: req.method, headers: {Authorization: req.headers.authorization ?? "",
-          ...(data ? {"Content-Type": "application/json"} : {})},
+          ...(data ? {"Content-Type": "application/json"} : {}),
+          ...(req.headers.origin ? {Origin: req.headers.origin} : {}),
+          ...(req.headers.cookie ? {Cookie: req.headers.cookie} : {})},
         body: data ? JSON.stringify(data) : undefined,
       });
+      for (const cookie of upstream.headers.getSetCookie()) res.appendHeader("Set-Cookie", cookie);
       if (upstream.status === 204) { res.writeHead(204).end(); return; }
       const result = await upstream.json();
       if (upstream.ok && pathname === "/api/chat/measurements/confirm" && !committed) {
@@ -59,6 +62,8 @@ const server = createServer(async (req, res) => {
       }
       return json(upstream.status, result);
     }
+    if (pathname === "/api/auth/refresh") return json(401, {});
+    if (pathname === "/api/auth/logout") { res.writeHead(204).end(); return; }
     if (pathname === "/api/auth/login") {
       assert.equal(data.login_id, "fixture");
       return json(200, {access_token: "synthetic-jwt", token_type: "bearer"});
@@ -113,7 +118,7 @@ const server = createServer(async (req, res) => {
 });
 
 const profile = await mkdtemp(join(tmpdir(), "fitif-ui-test-"));
-await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+await new Promise(resolve => server.listen(Number(process.env.FITIF_TEST_FRONTEND_PORT ?? 0), "127.0.0.1", resolve));
 const origin = "http://127.0.0.1:" + server.address().port;
 const browser = spawn(chrome, ["--headless=new", "--no-first-run", "--disable-background-networking",
   "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--remote-debugging-port=0",
@@ -175,6 +180,26 @@ try {
   await input("#login-password", upstreamPort ? "Synthetic!Fixture-2030" : "fixture-pass");
   await button("로그인");
   await visible("건강기록");
+  if (upstreamPort) {
+    await cdp("Page.reload");
+    await visible("건강기록");
+    await follow("/records");
+    await visible("의료문서 등록");
+    await follow("/records/documents");
+    await visible("의료문서");
+    await follow("/records");
+    await follow("/records/stress");
+    await visible("스트레스");
+    await follow("/chat");
+    await input("textarea", "스트레스 기록해 주세요");
+    await button("질문 보내기");
+    await visible("몇 점");
+    await input("textarea", "3점이에요");
+    await button("질문 보내기");
+    await wait(() => evaluate(() => location.pathname === "/records/stress"), "Check-in navigation failed");
+    assert(!(await evaluate(() => JSON.stringify(history.state))).includes('"value"'));
+    assert(!calls.some(call => call.path === "/api/stress/today" && call.method === "PUT"));
+  }
   await evaluate(transcript => {
     window.SpeechRecognition = class {
       start() { queueMicrotask(() => {

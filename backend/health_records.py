@@ -6,7 +6,7 @@ from enum import Enum
 import psycopg2
 from fastapi import HTTPException
 
-from .database import get_connection, get_write_connection
+from .database import cgm_relation, get_connection, get_write_connection
 
 
 class Series(Enum):
@@ -21,7 +21,7 @@ class Series(Enum):
 
     @property
     def table(self):
-        return "public." + self.value[0]
+        return cgm_relation() if self is Series.CGM else "public." + self.value[0]
 
 
 @contextmanager

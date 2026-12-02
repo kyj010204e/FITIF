@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { useAuth } from "../auth/useAuth";
 import MeasurementSummary, { type Summary } from "../components/MeasurementSummary";
 import { ApiError, errorMessage, patientRequest, RECORDS_CHANGED } from "../measurementApi";
+
+import { getHealthDestination, readHealthAction, type ChatContext, type HealthAction } from "../chat/healthActions";
+import { getStressDate } from "../stress/stressRecords";
 
 type Message = { role: "user" | "assistant"; content: string };
 type Proposal = {name: "record_glucose"; arguments: {value: number | string; context: string; measured_at: string}}
@@ -12,7 +15,7 @@ type Tool = Pending | {status: "ok"; data: Summary} | {status: "invalid_request"
 type Citation = {document_id: string; title?: string; publisher?: string; doi?: string; isbn?: string;
   author_credit?: string; source_url?: string; license_url?: string; change_notice?: string;
   ranges: {page: number; start: number; end: number}[]};
-type Reply = {answer: string; evidence_status: string; missing_fields: string[]; citations: Citation[]; tool_results: Tool[]};
+type Reply = {action?: HealthAction; answer: string; evidence_status: string; missing_fields: string[]; citations: Citation[]; tool_results: Tool[]};
 type Recognition = {
   lang: string; interimResults: boolean; continuous: boolean;
   onresult: ((event: {results: ArrayLike<ArrayLike<{transcript: string}>>}) => void) | null;
@@ -29,7 +32,9 @@ const contexts: Record<string, string> = {fasting: "공복", before_meal: "식�
   bedtime: "취침 전", other: "기타", unknown: "미확인"};
 
 export default function ChatPage() {
-  const { token } = useAuth();
+  const { token, member } = useAuth();
+  const navigate = useNavigate();
+  const [actionContext, setActionContext] = useState<ChatContext>();
   const [text, setText] = useState("");
   const [history, setHistory] = useState<Message[]>([]);
   const [reply, setReply] = useState<Reply | null>(null);
@@ -103,7 +108,7 @@ export default function ChatPage() {
     const messages: Message[] = [...history.slice(-10), {role: "user", content}];
     try {
       const result = await patientRequest<Reply>(token, "/api/chat", {method: "POST", signal: controller.signal,
-        body: JSON.stringify({messages, use_health_tools: useTools})});
+        body: JSON.stringify({messages, use_health_tools: useTools, context: actionContext?.action})});
       if (controller.signal.aborted) return;
       setHistory([...messages, {role: "assistant", content: result.answer}]);
       setReply({...result, tool_results: result.tool_results.filter(tool => tool.status !== "confirmation_required")});
@@ -112,6 +117,16 @@ export default function ChatPage() {
       setPending(proposal ?? null);
       setExpired(!!proposal && !(Date.parse(proposal.expires_at) > Date.now()));
       setStatus("답변이 도착했습니다.");
+      const action = readHealthAction(result.action);
+      if (action?.operation === "cancel") setActionContext(undefined);
+      else if (action && !proposal && member) {
+        const next = {action, turnId: crypto.randomUUID(), date: getStressDate()};
+        if (action.operation === "view" || action.metric === "condition" || action.value !== undefined) {
+          setActionContext(undefined);
+          const destination = getHealthDestination(next, next.turnId, member.member_id);
+          void navigate(destination.path, {state: destination.state});
+        } else setActionContext(next);
+      }
     } catch (reason) {
       if (!controller.signal.aborted) setError(errorMessage(reason));
     } finally {
@@ -177,6 +192,12 @@ export default function ChatPage() {
     </form>
     {error && <p role="alert">{error}</p>}
     <p role="status">{busy ? "요청 처리 중입니다." : status}</p>
+    {history.length > 2 && <details className="care-card">
+      <summary>이전 대화</summary>
+      <ol>{history.slice(0, -2).map((message, index) => <li key={index}>
+        <strong>{message.role === "user" ? "질문" : "답변"}</strong> {message.content}
+      </li>)}</ol>
+    </details>}
     {pending && <section className="care-card" aria-labelledby="care-confirm-title">
       <h2 id="care-confirm-title" ref={proposalHeading} tabIndex={-1}>측정 기록 저장 확인</h2>
       <p>{pending.proposal.name === "record_glucose"

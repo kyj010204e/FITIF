@@ -74,7 +74,7 @@ def _save(series, member, body, reading_id=None):
 @router.get("/api/glucose/readings")
 def glucose_list(member: Member, member_id: MemberID = None, limit: Limit = 100,
                  start_at: AwareDatetime | None = None, end_at: AwareDatetime | None = None):
-    return {"source": "manual_glucose", "start_at": start_at, "end_at": end_at,
+    return {"source": "manual_glucose", "start_at": start_at, "end_at": end_at, "limit": limit,
             **_list(Series.GLUCOSE, member, member_id, limit, end_at, start=start_at)}
 
 

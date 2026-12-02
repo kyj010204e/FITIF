@@ -2,9 +2,17 @@
 
 2026-12-02 KST · STEP 15-A · `feature/fitif-app-integration` · 로컬 기준 `1867d76`
 
-STEP 15-B 공유 준비와 STEP 15-C 대조 순서를 포함한다.
+STEP 15-A~C1의 조사 기록과 STEP 15-D 적용 순서를 함께 기록한다.
 
-## 기준선과 충돌 가능성
+
+## STEP 15-D 공유와 서버 적용 순서
+
+1. 개발 브랜치의 로컬과 GitHub는 `7dccf2d`, 원격 main은 `4fe45da`로 확인했다. C2 결합 소스는 79개 경로의 SHA-256을 대조해 작업 경로에 보존했다. 담당자의 공유 스크립트는 별도 복제본의 `feature/fitif-app-server-integration`에 이 79개와 갱신 문서 2개를 등록한다. 이 커밋의 부모는 개발 브랜치 기준선이며, main에 대한 병합이나 푸시는 별도 결정이다.
+2. 실제 DB에서 CGM 관계 하나와 열·단위·역할 권한을 정한다. OCR 선행 구조와 `diagnosis.icd10_code`의 필수 여부, 적용된 마이그레이션의 버전·체크섬, 쓰기 역할·시퀀스 권한을 함께 확인한다. C2 합성 OCR 보완을 팀 DB 마이그레이션으로 사용하지 않는다.
+3. 운영과 다른 데이터베이스 인스턴스·DB 역할·백엔드·프런트 포트로 격리한다. 먼저 합성 회원으로 확인하고, 기존 Ollama의 버전·태그·모델 ID를 조회한 후 확인된 Gemma 태그를 격리 앱에만 설정한다. GPU 점유 시 모의 모델로 검증한다. 일반 앱 기동만으로는 RAG 코퍼스가 연결되지 않으므로 Gemma 스모크에는 합성 구성만 주입한다. 운영 장애 대응은 기존 서비스 라우팅 복귀와 DB 복구 판단을 분리한다.
+4. C2 결과는 합성 PostgreSQL·Chromium, 의료 RAG 390개, 백엔드 43개, TypeScript·Vite 빌드 통과다. 팀 DB 계약 확인과 기존 Gemma의 격리 서버 실측은 남아 있다. 팀에는 필요한 코드와 문서만 전달하고 실제 환자·의료 원문·벡터·검수 원장 및 서버 비밀값의 전달은 제외한다.
+
+## STEP 15-A 당시 기준선과 충돌 가능성
 
 읽기 전용 `git ls-remote`와 GitHub API로 원격을 확인했다. 원격 `main` `4fe45da`에는 건강기록·채팅·OCR 검수·STT 벤치마크 PR #19가 포함돼 있다. 팀 `feature/fitif-health-integration` `f77240e`는 별도 커밋이며 main과 파일 트리가 같다. 로컬 추적 참조 `origin/main`은 이전 `f07366b`에 있고, 원격에 `feature/fitif-app-integration`은 조회되지 않았다. 두 원격 커밋의 변경을 중복 이식하지 않는다. [원격 main](https://github.com/kyj010204e/FITIF/commit/4fe45da49b94e371e483f3885e572fbb14c4b665) · [팀 통합 브랜치](https://github.com/kyj010204e/FITIF/commit/f77240ebc2162cff658f0c544e20131b52c7f278)
 

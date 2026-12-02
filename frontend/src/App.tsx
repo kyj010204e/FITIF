@@ -6,32 +6,63 @@ import {
   Routes,
 } from "react-router";
 
-import { AuthProvider } from "./auth/AuthProvider";
-import { useAuth } from "./auth/useAuth";
+import { AuthProvider, useAuth } from "./auth/AuthProvider";
 import ProtectedRoute from "./auth/ProtectedRoute";
 import AppLayout from "./layouts/AppLayout";
 
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import HomePage from "./pages/HomePage";
-import HealthRecordPage from "./pages/HealthRecordPage";
+import HealthRecordsPage, {
+  WearableRegistrationPage,
+} from "./pages/HealthRecordsPage";
 import GlucosePage from "./pages/GlucosePage";
-import ChatPage from "./pages/ChatPage";
+import TeamGlucosePage from "./pages/TeamGlucosePage";
 import BloodPressurePage from "./pages/BloodPressurePage";
+import HealthRecordPage from "./pages/HealthRecordPage";
 import "./care.css";
+import ReviewedMedicalDocumentPage from "./pages/ReviewedMedicalDocumentPage";
+import StressPage from "./pages/StressPage";
+import ConditionPage from "./pages/ConditionPage";
+import ChatPage from "./pages/ChatPage";
 import ProfilePage from "./pages/ProfilePage";
 
-function StartPage() {
-  const { token } = useAuth();
 
-  // 인증된 사용자는 홈, 미인증 사용자는 로그인 화면
+function StartPage() {
+  const { authStatus } = useAuth();
+
+  // Refresh Token으로 로그인 복구가 끝날 때까지 대기
+  if (authStatus === "loading") {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        style={{
+          display: "flex",
+          minHeight: "100vh",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "#168a73",
+        }}
+      >
+        로그인 상태를 확인하고 있습니다...
+      </div>
+    );
+  }
+
+  // 인증 복구 결과에 따라 이동
   return (
     <Navigate
-      to={token ? "/home" : "/login"}
+      to={
+        authStatus === "authenticated"
+          ? "/home"
+          : "/login"
+      }
       replace
     />
   );
 }
+
 
 function AppRoutes() {
   return (
@@ -46,9 +77,14 @@ function AppRoutes() {
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout />}>
           <Route path="/home" element={<HomePage />} />
-          <Route path="/records" element={<HealthRecordPage />} />
+          <Route path="/records" element={<><HealthRecordPage /><HealthRecordsPage heading={false} /></>} />
+          <Route path="/records/glucose" element={<TeamGlucosePage />} />
+          <Route path="/records/stress" element={<StressPage />} />
+          <Route path="/records/condition" element={<ConditionPage />} />
           <Route path="/glucose" element={<GlucosePage />} />
           <Route path="/blood-pressure" element={<BloodPressurePage />} />
+          <Route path="/records/documents" element={<ReviewedMedicalDocumentPage />} />
+          <Route path="/records/wearables" element={<WearableRegistrationPage />} />
           <Route path="/chat" element={<ChatPage />} />
           <Route path="/profile" element={<ProfilePage />} />
         </Route>

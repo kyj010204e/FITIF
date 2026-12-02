@@ -164,21 +164,24 @@ def run(pg_bin, browser):
                     data_dir, version = cursor.fetchone()
                     assert Path(data_dir).resolve() == data.resolve()
                     print("Isolated PostgreSQL", version, flush=True)
-                    cursor.execute("CREATE TABLE public.member (member_id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,"
-                                   " pseudo_code varchar(20) NOT NULL UNIQUE, birth_year smallint, sex char(1));"
-                                   "CREATE TABLE public.cgm_reading_old (reading_id bigint, member_id integer,"
-                                   " measured_at timestamptz, glucose_mg_dl numeric, device text, is_interpolated boolean);")
-                    for path in sorted((ROOT / "backend/migrations").glob("00[345]_*.sql")):
-                        cursor.execute(path.read_text(encoding="utf-8"))
+                    from .step15c2_checks import apply_combined_schema
+                    apply_combined_schema(cursor)
+            with socket.socket() as frontend_probe:
+                frontend_probe.bind(("127.0.0.1", 0))
+                frontend_port = frontend_probe.getsockname()[1]
+            origin = f"http://127.0.0.1:{frontend_port}"
             key = secrets.token_urlsafe(48)
             env = {"DB_HOST": "127.0.0.1", "DB_PORT": str(port), "DB_NAME": "postgres", "DB_USER": "fitif_fixture",
                    "DB_PASSWORD": password, "JWT_SECRET_KEY": key, "FITIF_GEMMA_MODEL": "synthetic-local",
-                   "FITIF_OLLAMA_URL": "http://127.0.0.1:11434", "FITIF_ALLOW_MODEL_MEASUREMENTS": "0"}
+                   "FITIF_OLLAMA_URL": "http://127.0.0.1:11434", "FITIF_ALLOW_MODEL_MEASUREMENTS": "0",
+                   "FITIF_CGM_RELATION": "cgm_reading", "FITIF_ENV": "development", "AUTH_ALLOWED_ORIGINS": origin}
             with patch.dict(os.environ, env):
                 from backend.main import app
                 app.state.chat_knowledge = fixture_knowledge()
                 with patch("backend.routers.gemma_chat.local_opener.open", side_effect=mock_model):
                     exercise_api(app, connect, key)
+                    from .step15c2_checks import exercise_combined_api
+                    exercise_combined_api(app, connect, origin, PASSWORD)
                     with socket.socket() as web_socket:
                         web_socket.bind(("127.0.0.1", 0))
                         server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
@@ -193,6 +196,7 @@ def run(pg_bin, browser):
                             child_env = {name: value for name, value in pg_env.items()
                                          if not name.upper().startswith(("DB_", "JWT_", "FITIF_"))}
                             child_env["FITIF_TEST_BACKEND_PORT"] = str(web_socket.getsockname()[1])
+                            child_env["FITIF_TEST_FRONTEND_PORT"] = str(frontend_port)
                             subprocess.run(["node", "tests/measurement-flow.mjs", browser],
                                            cwd=ROOT / "frontend", env=child_env, check=True, timeout=90)
                         finally:
