@@ -18,6 +18,7 @@ import HealthRecordsPage, {
 } from "./pages/HealthRecordsPage";
 import GlucosePage from "./pages/GlucosePage";
 import ReviewedMedicalDocumentPage from "./pages/ReviewedMedicalDocumentPage";
+import DocumentReviewHistoryPage from "./pages/DocumentReviewHistoryPage";
 import StressPage from "./pages/StressPage";
 import ConditionPage from "./pages/ConditionPage";
 import ChatPage from "./pages/ChatPage";
@@ -79,6 +80,7 @@ function AppRoutes() {
           <Route path="/records/condition" element={<ConditionPage />} />
           <Route path="/glucose" element={<Navigate to="/records/glucose" replace />} />
           <Route path="/records/documents" element={<ReviewedMedicalDocumentPage />} />
+          <Route path="/records/documents/history/:encounterId?" element={<DocumentReviewHistoryPage />} />
           <Route path="/records/wearables" element={<WearableRegistrationPage />} />
           <Route path="/chat" element={<ChatPage />} />
           <Route path="/profile" element={<ProfilePage />} />

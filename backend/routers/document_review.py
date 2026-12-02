@@ -1,4 +1,4 @@
-"""검수된 의료문서의 매핑 조회와 원자적 저장."""
+"""검수된 의료문서의 매핑, 저장과 기록 조회."""
 import hashlib
 import json
 import logging
@@ -10,7 +10,8 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import psycopg2
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from psycopg2.extras import RealDictCursor
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -22,6 +23,12 @@ router = APIRouter(prefix="/api/documents", tags=["Document review"])
 logger = logging.getLogger("uvicorn.error")
 SEOUL = ZoneInfo("Asia/Seoul")
 MAX_JSON_BYTES = 32 * 1024
+HISTORY_OWNER = """
+    e.member_id = %s AND EXISTS (
+        SELECT 1 FROM public.ocr_review_submission r
+        WHERE r.member_id = e.member_id AND r.encounter_id = e.encounter_id
+    )
+"""
 
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
@@ -70,6 +77,46 @@ class Measurement(ReviewModel):
 
 class SavedReview(ReviewModel):
     encounter_id: int
+
+
+class ReviewHistoryItem(SavedReview):
+    visit_date: date
+
+
+class ReviewHistory(ReviewModel):
+    items: list[ReviewHistoryItem]
+    has_more: bool
+
+
+class HistoryCode(ReviewModel):
+    code: str | None
+    name: str | None
+
+
+class HistoryPrescription(HistoryCode):
+    dose: str | None
+    frequency: str | None
+    duration_days: int | None
+
+
+class HistoryBloodPressure(ReviewModel):
+    measured_at: datetime
+    systolic: int
+    diastolic: int
+
+
+class HistoryLab(ReviewModel):
+    measured_at: datetime
+    code: str
+    value: Decimal
+    unit: str
+
+
+class ReviewHistoryDetail(ReviewHistoryItem):
+    diagnoses: list[HistoryCode]
+    prescriptions: list[HistoryPrescription]
+    blood_pressure: list[HistoryBloodPressure]
+    labs: list[HistoryLab]
 
 
 class Review(ReviewModel):
@@ -268,3 +315,102 @@ async def store_review(request: Request, member: dict = Depends(get_current_memb
     except (psycopg2.Error, RuntimeError) as error:
         logger.warning("document.review.save error=%s", getattr(error, "pgcode", None))
         raise HTTPException(503, "DB에 저장하지 못했어요. 잠시 후 다시 시도해 주세요.") from error
+
+
+def history_error(error: Exception) -> HTTPException:
+    logger.warning("document.review.history error=%s", getattr(error, "pgcode", None))
+    return HTTPException(503, "검수 기록을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.")
+
+
+@router.get("/review/history", response_model=ReviewHistory)
+def list_review_history(
+    response: Response,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
+    member: dict = Depends(get_current_member),
+):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                f"""
+                SELECT e.encounter_id, e.visit_date
+                FROM public.encounter e WHERE {HISTORY_OWNER}
+                ORDER BY e.visit_date DESC, e.encounter_id DESC
+                LIMIT %s OFFSET %s
+                """,
+                (member["member_id"], limit + 1, offset),
+            )
+            rows = cur.fetchall()
+        return {"items": rows[:limit], "has_more": len(rows) > limit}
+    except (psycopg2.Error, RuntimeError) as error:
+        raise history_error(error) from error
+
+
+@router.get("/review/history/{encounter_id}", response_model=ReviewHistoryDetail)
+def read_review_history(
+    encounter_id: Annotated[int, Path(gt=0, le=2_147_483_647)],
+    response: Response,
+    member: dict = Depends(get_current_member),
+):
+    response.headers["Cache-Control"] = "no-store"
+    member_id = member["member_id"]
+    try:
+        with closing(get_connection()) as conn:
+            conn.set_session(isolation_level="REPEATABLE READ", readonly=True)
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(
+                    f"""
+                    SELECT e.encounter_id, e.visit_date
+                    FROM public.encounter e WHERE e.encounter_id = %s AND {HISTORY_OWNER}
+                    """,
+                    (encounter_id, member_id),
+                )
+                result = cur.fetchone()
+                if result is None:
+                    raise HTTPException(404, "저장한 검수 기록을 찾지 못했어요.",
+                                        headers={"Cache-Control": "no-store"})
+
+                cur.execute(
+                    """
+                    SELECT d.icd_code AS code, COALESCE(NULLIF(d.disease_name_ko, ''), d.disease_name) AS name
+                    FROM public.diagnosis a JOIN public.disease d ON d.disease_id = a.disease_id
+                    WHERE a.encounter_id = %s ORDER BY a.diagnosis_id
+                    """,
+                    (encounter_id,),
+                )
+                result["diagnoses"] = cur.fetchall()
+                cur.execute(
+                    """
+                    SELECT d.edi_code AS code, d.drug_name AS name, p.dose, p.frequency, p.duration_days
+                    FROM public.prescription p JOIN public.drug d ON d.drug_id = p.drug_id
+                    WHERE p.encounter_id = %s ORDER BY p.prescription_id
+                    """,
+                    (encounter_id,),
+                )
+                result["prescriptions"] = cur.fetchall()
+                cur.execute(
+                    """
+                    SELECT measured_at, bp_systolic AS systolic, bp_diastolic AS diastolic
+                    FROM public.vital_sign
+                    WHERE member_id = %s AND encounter_id = %s AND source = 'OCR'
+                      AND bp_systolic IS NOT NULL AND bp_diastolic IS NOT NULL
+                    ORDER BY measured_at
+                    """,
+                    (member_id, encounter_id),
+                )
+                result["blood_pressure"] = cur.fetchall()
+                cur.execute(
+                    """
+                    SELECT collected_at AS measured_at, test_code AS code, test_value AS value, unit
+                    FROM public.lab_result
+                    WHERE member_id = %s AND encounter_id = %s AND source = 'OCR'
+                      AND test_code IN ('GLUCOSE', 'EGFR')
+                    ORDER BY collected_at, test_code
+                    """,
+                    (member_id, encounter_id),
+                )
+                result["labs"] = cur.fetchall()
+        return result
+    except (psycopg2.Error, RuntimeError) as error:
+        raise history_error(error) from error

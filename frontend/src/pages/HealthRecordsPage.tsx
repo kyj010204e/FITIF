@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   ChevronRight,
   Droplets,
+  FileText,
   FilePlus2,
   Watch,
 } from "lucide-react";
@@ -22,6 +23,12 @@ const recordMenus = [
     title: "의료문서 등록",
     description: "처방전이나 검진 결과를 등록해요",
     icon: FilePlus2,
+  },
+  {
+    path: `${HEALTH_RECORDS_PATH}/documents/history`,
+    title: "의료문서 검수 기록",
+    description: "저장한 진단·처방·측정값을 확인해요",
+    icon: FileText,
   },
   {
     path: `${HEALTH_RECORDS_PATH}/wearables`,
