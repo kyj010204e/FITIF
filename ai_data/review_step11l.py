@@ -110,7 +110,7 @@ def apply_event(packet, state, event):
         if event["assistant"] is None or event["checks"]:
             raise ValueError("Revision must specify replacement assistant turns")
         editor = event["assistant"]
-    elif decision != "exclude" or event["assistant"] is not None or event["checks"]:
+    elif decision not in ("exclude", "hold") or event["assistant"] is not None or event["checks"]:
         raise ValueError("Invalid review decision")
     messages = current_prompt(item, editor)
     if (event["original_sha256"] != item["queue"]["row_sha256"]
@@ -276,8 +276,8 @@ def main():
                           "reviewed_input": current_prompt(item, latest.get("assistant")) if item else None},
                          ensure_ascii=False, indent=2))
         if args.action == "review":
-            action = input("판정 (approve / revise / exclude): ").strip()
-            if action not in ("approve", "revise", "exclude"):
+            action = input("판정 (approve / revise / exclude / hold): ").strip()
+            if action not in ("approve", "revise", "exclude", "hold"):
                 parser.error("Unknown decision")
             reviewer = input("검수자 식별값: ").strip()
             reason = input("판단 사유: ").strip()
