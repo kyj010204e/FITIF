@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from scripts.export_json import convert_ocr
 from scripts.image_quality_v3 import analyze_bytes
+from scripts.review_fields import add_review_fields
 
 ROOT = Path(__file__).resolve().parent
 IMAGE_TYPES = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
@@ -73,7 +74,7 @@ def recognize(image: bytes, expected_format: str) -> dict:
             if result.returncode:
                 raise HTTPException(502, "문서를 인식하지 못했어요.")
 
-            # 기존 변환기로 블록을 읽고 화면에는 일반 텍스트만 보낸다.
+            # 인식 텍스트와 의료문서 검수 후보를 함께 반환한다.
             document = convert_ocr(output)
             blocks = [
                 block["text"]
@@ -81,7 +82,7 @@ def recognize(image: bytes, expected_format: str) -> dict:
                 for block in page["blocks"]
                 if block["text"]
             ]
-            return {"quality": quality, "blocks": blocks}
+            return add_review_fields({"quality": quality, "blocks": blocks}, document)
     finally:
         gpu_lock.release()
 
