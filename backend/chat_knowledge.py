@@ -29,7 +29,7 @@ class ChatKnowledge:
         plan_questions: Callable[[str], tuple[EvidenceQuestion, ...]],
         attribution: dict[tuple[str, str, str], SourceAttribution],
     ):
-        self.corpus = ReviewedCorpus()
+        self.corpus = self._make_corpus()
         self.corpus.rebuild(documents)
         self.search = HybridMedicalSearch(self.corpus, embedder, minimum_similarity=INITIAL_E5_POLICY.minimum_similarity)
         self.search.rebuild_vectors()
@@ -40,6 +40,9 @@ class ChatKnowledge:
                 page.page_number: page.text for page in doc.parsed.pages
             } for doc in documents
         }
+
+    def _make_corpus(self) -> ReviewedCorpus:
+        return ReviewedCorpus()
 
     def search_for_patient(self, questions, patient: PatientContext):
         return self.search.search_for_patient(questions, patient, policy=INITIAL_E5_POLICY)

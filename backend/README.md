@@ -143,3 +143,19 @@ curl -sG "http://127.0.0.1:8002/api/cgm/readings" \
 - 음성·수동 혈당 입력 데이터 저장 API
 - C파트 Gemma Tool Calling과 실제 API 통합
 - 자동화 테스트 및 API 문서 고도화
+
+
+## 서버 시작 시 의료 RAG 연결
+
+운영자가 관리하는 환경에 `FITIF_RAG_FACTORY=reviewed_release:load`와 `FITIF_RAG_APPROVALS_FILE`의 절대 경로를 함께 지정한다. `reviewed_release:load`는 승인 자료를 관리하는 서버 모듈의 예시 이름이다. 함수는 `backend.rag_startup.CorpusInputs`에 검수된 `ReviewedDocument` 튜플, 로컬 오프라인 임베더 생성 함수, 의도별 질의 계획 함수, `(문헌 ID, 판본, 소문자 파일 SHA-256)`별 `SourceAttribution` 매핑을 담아 반환한다. 코드 모듈과 환경 설정은 관리자만 변경한다.
+
+문헌은 기존 승인 수집 경로에서 원본 바이트의 SHA-256을 대조한 자료를 사용한다. 담당자는 문헌·판본·검수 범위·작업별 권한과 시작·만료 시각, 공식 출처·라이선스를 확인한 뒤 `backend.rag_startup.approval_digest(document, attribution)`의 값을 배포 승인 목록에 등록한다. 지문은 확인한 검수 기록과 이용권한, 출처 메타데이터를 묶는다. 지문 계산으로 이용권한이 부여되지는 않는다. 파일은 `{"active_approvals":["<승인된 64자리 SHA-256>"]}` 형식의 UTF-8 JSON으로 저장한다. 애플리케이션 계정에는 읽기만 허용하고 변경은 원자적 파일 교체로 적용한다.
+
+시작 시 설정·승인 목록·자료가 없거나 일치하지 않으면 채팅은 `insufficient_evidence`를 반환하고 기존 환자 기록 경로는 유지한다. 기본 RRF 정책과 검색·임베딩·인용의 독립 검사를 유지한다. 승인 목록에서 문헌의 지문을 제거하면 해당 문헌의 모든 로드된 판본이 이후 검색과 근거 확인에서 차단된다. 진행 중 Gemma 요청은 취소하지 않으며 호출 이후 철회가 관측되면 답변과 인용을 폐기한다. 철회된 문헌을 다시 편입하거나 범위를 바꾸려면 새 승인 상태를 검토하고 서버를 재시작한다.
+
+```bash
+export FITIF_RAG_FACTORY='reviewed_release:load'
+export FITIF_RAG_APPROVALS_FILE='/absolute/path/to/active-approvals.json'
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+./.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 18052
+```

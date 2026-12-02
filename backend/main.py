@@ -31,6 +31,7 @@ from .database import cgm_relation, get_connection
 from .routers.auth import get_current_member, owned_member_id, router as auth_router
 from .routers.gemma_chat import router as gemma_chat_router
 from .routers.measurements import router as measurement_router
+from .rag_startup import rag_lifespan
 from .routers.condition import router as condition_router
 from .routers.stress import router as stress_router
 from .routers.document_ocr import router as document_ocr_router
@@ -45,7 +46,8 @@ from ocr_loader.ocr_router import router as ocr_router
 app = FastAPI(
     title="FITIF Health Data API",
     description="FITIF 건강정보 조회 및 분석 백엔드",
-    version="0.1.0"
+    version="0.1.0",
+    lifespan=rag_lifespan,
 )
 audit_logger = logging.getLogger("uvicorn.error")
 audit_operations = {
