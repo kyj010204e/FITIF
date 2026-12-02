@@ -178,7 +178,9 @@ def run(pg_bin, browser):
             with patch.dict(os.environ, env):
                 from backend.main import app
                 app.state.chat_knowledge = fixture_knowledge()
-                with patch("backend.routers.gemma_chat.local_opener.open", side_effect=mock_model):
+                with patch("backend.routers.gemma_chat.ensure_model_ready"), patch(
+                    "backend.routers.gemma_chat.local_opener.open", side_effect=mock_model
+                ):
                     exercise_api(app, connect, key)
                     from .step15c2_checks import exercise_combined_api
                     exercise_combined_api(app, connect, origin, PASSWORD)

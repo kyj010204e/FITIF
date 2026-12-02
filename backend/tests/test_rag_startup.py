@@ -43,6 +43,7 @@ class RagStartupTests(unittest.TestCase):
         self.measurements = self.enterContext(patch(
             "backend.routers.gemma_chat.load_measurement_history", return_value={"synthetic": "record"}
         ))
+        self.enterContext(patch("backend.routers.gemma_chat.ensure_model_ready"))
         self.model = self.enterContext(patch("backend.routers.gemma_chat.local_opener.open",
             side_effect=lambda *_a, **_k: io.StringIO('{"message":{"content":"synthetic answer"}}')
         ))

@@ -14,6 +14,7 @@ from .checkin_action import HealthAction, action_reply, explicit_action
 from .auth import get_current_member, owned_member_id
 from ..chat_knowledge import ChatKnowledge
 from ..local_http import local_opener, loopback_base
+from ..ollama_runtime import OllamaSettings, ensure_model_ready
 from ..measurement_tools import Confirmation, ToolCall, execute_tool, minimized_context, save_confirmed
 from ..patient_context import load_measurement_history, load_patient_context
 
@@ -187,33 +188,41 @@ def call_ollama(incoming):
     model = os.environ.get("FITIF_GEMMA_MODEL", "").strip()
     if not model:
         raise HTTPException(503, "3060 백엔드에 Gemma 모델 이름을 설정해 주세요.")
+    endpoint = ollama_endpoint()
+    settings = OllamaSettings.from_environment()
+    context_tokens = 4096
+    ensure_model_ready(endpoint.removesuffix("/api/chat"), model, context_tokens, settings)
     body = {
         "model": model,
         "messages": incoming,
         "stream": False,
         "think": False,
-        "keep_alive": 0,
-        "options": {"num_ctx": 4096, "num_predict": 512},
+        "keep_alive": settings.keep_alive,
+        "options": {"num_ctx": context_tokens, "num_predict": 512},
     }
     request = Request(
-        ollama_endpoint(),
+        endpoint,
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
     try:
-        with local_opener.open(request, timeout=120) as result:
+        with local_opener.open(request, timeout=settings.inference_timeout) as result:
             data = json.load(result)
     except HTTPError as error:
         with error:
             if error.code == 404:
                 raise HTTPException(503, "설정한 Gemma 모델을 Ollama에서 찾지 못했어요.") from None
+            if error.code in (408, 504):
+                raise HTTPException(504, "Gemma 추론 응답 시간이 초과됐어요.") from None
+            if error.code in (429, 503):
+                raise HTTPException(503, "Gemma 추론 서버가 사용 중이에요.") from None
         raise HTTPException(502, "Gemma가 답변을 생성하지 못했어요. Ollama 서버 로그를 확인해 주세요.") from None
     except TimeoutError:
-        raise HTTPException(504, "Gemma 응답 시간이 초과됐어요.") from None
+        raise HTTPException(504, "Gemma 추론 응답 시간이 초과됐어요.") from None
     except URLError as error:
         if isinstance(error.reason, TimeoutError):
-            raise HTTPException(504, "Gemma 응답 시간이 초과됐어요.") from None
+            raise HTTPException(504, "Gemma 추론 응답 시간이 초과됐어요.") from None
         raise HTTPException(503, "Gemma 서버에 연결할 수 없어요.") from None
     except OSError:
         raise HTTPException(503, "Gemma 서버에 연결할 수 없어요.") from None

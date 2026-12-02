@@ -31,6 +31,7 @@ class ChatRagIntegrationTests(unittest.TestCase):
         self.context_db = self.enterContext(patch("backend.patient_context.get_connection"))
         self.cursor = self.context_db.return_value.cursor.return_value.__enter__.return_value
         self.cursor.fetchone.return_value = (1940,)
+        self.enterContext(patch("backend.routers.gemma_chat.ensure_model_ready"))
         self.model = self.enterContext(patch("backend.routers.gemma_chat.local_opener.open"))
         self.model.side_effect = lambda *_args, **_kw: io.StringIO('{"message":{"content":"합성 응답"}}')
         old = getattr(app.state, "chat_knowledge", None)
