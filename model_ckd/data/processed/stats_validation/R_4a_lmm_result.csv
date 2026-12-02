@@ -1,0 +1,5 @@
+"term","Estimate","Std. Error","t value"
+"(Intercept)",4.124,0.863,4.7787
+"baseline_egfr",0.8872,0.0229,38.7597
+"delta_t_days",-0.0048,2e-04,-21.7401
+"total_renal_burden_index_z",-1.1684,0.3687,-3.1694

@@ -1,0 +1,6 @@
+﻿term,coef_beta,std_err,z_value,p_value
+Intercept,4.124,0.863,4.779,1.76e-06
+baseline_egfr,0.8872,0.0229,38.759,0.00e+00
+delta_t_days,-0.0048,0.0002,-21.734,9.87e-105
+total_renal_burden_index_z,-1.1684,0.3687,-3.169,0.0015
+Group Var,3.3346,0.1767,18.873,1.92e-79

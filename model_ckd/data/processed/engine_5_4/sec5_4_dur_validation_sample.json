@@ -1,0 +1,120 @@
+{
+  "db_status": {
+    "dur_contra_rows_loaded": 0,
+    "food_kr_supplement_rows_loaded": 0
+  },
+  "effective_egfr_used": 22.76,
+  "decision_tier": "Safe",
+  "drug_renal_alerts": [
+    {
+      "severity": "CONTRAINDICATED (금기)",
+      "ingredient": "Metformin (메트포르민)",
+      "threshold_egfr": "< 30.0",
+      "current_effective_egfr": 22.76,
+      "mechanism": "신장 배설 저하 시 젖산산증(Lactic Acidosis) 치명적 위험",
+      "action": "즉시 투약 보류 및 주치의 대체 혈당강하제 처방 상담 필수"
+    },
+    {
+      "severity": "CONTRAINDICATED (금기)",
+      "ingredient": "NSAIDs (비스테로이드성 소염진통제)",
+      "threshold_egfr": "< 30.0",
+      "current_effective_egfr": 22.76,
+      "mechanism": "프로스타글란딘 합성 억제로 수입세동맥 수축 -> 급성 신손상(AKI) 유발",
+      "action": "복용 절대 금기 (신기능 급락 직접 유발)"
+    },
+    {
+      "severity": "CAUTION (감량/주의)",
+      "ingredient": "RAAS Blockade (ARB / ACEi 혈압약)",
+      "threshold_egfr": "< 45.0",
+      "current_effective_egfr": 22.76,
+      "mechanism": "수출세동맥 확장으로 단백뇨 감소 및 신보호 효과, 단 고칼륨혈증 모니터링 필요",
+      "action": "고칼륨 식단·칼륨 보충제 병용 엄격 제한 필요"
+    }
+  ],
+  "official_dur_pair_alerts": [],
+  "supplement_block_alerts": [
+    {
+      "severity": "BLOCK (섭취 중단 권고)",
+      "matched_keywords": [
+        "칼륨",
+        "염화칼륨",
+        "제이인산칼슘"
+      ],
+      "category": "고칼륨(Hyperkalemia) 유발 원재료",
+      "risk": "eGFR 60 미만에서 칼륨 배설 장애로 부정맥·심정지 위험",
+      "food_kr_matched_products": 0
+    },
+    {
+      "severity": "BLOCK (섭취 중단 권고)",
+      "matched_keywords": [
+        "녹차추출물",
+        "카테킨"
+      ],
+      "category": "고농축 식물성 추출물 (간·신장 대사 과부하)",
+      "risk": "복합 폴리페놀·미량원소 농축액의 세뇨관 부담 및 처방약(CYP450/OCT2) 상호작용",
+      "food_kr_matched_products": 0
+    },
+    {
+      "severity": "BLOCK (섭취 중단 권고)",
+      "matched_keywords": [
+        "유청단백",
+        "분리유청"
+      ],
+      "category": "고단백·질소노폐물(BUN/Cr) 가중 보충제",
+      "risk": "사구체 과여과(Hyperfiltration) 악화 및 혈청 크레아티닌 위양성 상승",
+      "food_kr_matched_products": 0
+    },
+    {
+      "severity": "BLOCK (섭취 중단 권고)",
+      "matched_keywords": [
+        "인산",
+        "제이인산칼슘"
+      ],
+      "category": "고인(Hyperphosphatemia) 함유 원재료",
+      "risk": "혈관 석회화 및 이차성 부갑상선기능항진증 촉진",
+      "food_kr_matched_products": 0
+    }
+  ],
+  "supplement_quantified_intake": {
+    "kcal": 45.0,
+    "sodium_mg": 45.0,
+    "potassium_mg": 180.0,
+    "phosphorus_mg": 65.0,
+    "protein_g": 3.5,
+    "carb_g": 4.0,
+    "sugar_g": 1.0
+  },
+  "daily_nutrition_limits": {
+    "sodium_mg": 1500.0,
+    "potassium_mg": 1500.0,
+    "phosphorus_mg": 700.0,
+    "protein_g": 40.8
+  },
+  "consumed_breakdown": {
+    "meal_only": {
+      "sodium_mg": 1150.0,
+      "potassium_mg": 820.0,
+      "phosphorus_mg": 390.0,
+      "protein_g": 32.0
+    },
+    "supplement_only": {
+      "sodium_mg": 45.0,
+      "potassium_mg": 180.0,
+      "phosphorus_mg": 65.0,
+      "protein_g": 3.5
+    },
+    "total_consumed": {
+      "sodium_mg": 1195.0,
+      "potassium_mg": 1000.0,
+      "phosphorus_mg": 455.0,
+      "protein_g": 35.5
+    }
+  },
+  "remaining_nutrition_budget_for_milp": {
+    "sodium_mg": 305.0,
+    "potassium_mg": 500.0,
+    "phosphorus_mg": 245.0,
+    "protein_g": 5.3
+  },
+  "over_limit_warnings": []
+}

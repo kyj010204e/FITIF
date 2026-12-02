@@ -1,0 +1,10 @@
+﻿feature,VIF,status
+f1_glycemic_cv,494924.518,HIGH (>= 10)
+f2_glycemic_iauc,4053094.687,HIGH (>= 10)
+f3_tir_out_rate,177203.934,HIGH (>= 10)
+f4_drug_pk_load,1.993,PASS (< 5)
+f5_oct2_nsaid_score,2.503,PASS (< 5)
+f6_sodium_excess,1950291.591,HIGH (>= 10)
+f7_potassium_load,54.173,HIGH (>= 10)
+f8_protein_phos_load,3257182.453,HIGH (>= 10)
+f9_hemodynamic_load,1.038,PASS (< 5)

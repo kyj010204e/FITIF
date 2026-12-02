@@ -1,4 +1,4 @@
-import {
+﻿import {
   Activity, Droplet, Footprints, Heart, Utensils, Zap,
   type LucideIcon,
 } from "lucide-react";
@@ -44,6 +44,7 @@ export const homeHealthCards: readonly HealthSummaryCard[] = [
     metrics: [metrics.glucose],
     href: "/records/glucose",
   },
-  { id: "diet", title: "식이", icon: Utensils, metrics: [metrics.diet] },
+  { id: "diet", title: "식이", icon: Utensils, metrics: [metrics.diet], href: "/diet" },
   { id: "activity", title: "운동", icon: Footprints, metrics: [metrics.activity] },
 ];
+

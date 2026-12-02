@@ -1,0 +1,12 @@
+﻿feature,rho_next_egfr,p_next_egfr,rho_egfr_change,p_egfr_change
+f1_glycemic_cv,-0.8725,0.00e+00,0.113,5.06e-14
+f2_glycemic_iauc,-0.8725,0.00e+00,0.113,4.94e-14
+f3_tir_out_rate,-0.8725,0.00e+00,0.1129,5.31e-14
+f4_drug_pk_load,-0.3732,4.25e-146,0.0567,1.62e-04
+f5_oct2_nsaid_score,-0.3906,5.41e-161,0.1023,9.41e-12
+f6_sodium_excess,-0.8725,0.00e+00,0.113,5.00e-14
+f7_potassium_load,-0.8725,0.00e+00,0.113,4.87e-14
+f8_protein_phos_load,-0.8725,0.00e+00,0.113,5.00e-14
+f9_hemodynamic_load,-0.1695,7.44e-30,-0.1693,9.30e-30
+total_renal_burden_index,-0.8039,0.00e+00,0.0683,5.52e-06
+delta_t_days,0.0376,0.0123,-0.1895,5.46e-37
