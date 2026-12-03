@@ -43,14 +43,16 @@ import time
 
 import httpx
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
 # 기존 C파트 환자정보 조회 함수
-from patient_tools import get_patient_record
+from backend.routers.auth import bearer_scheme, get_current_member
+from backend.local_http import loopback_base
 
 # A파트 FastAPI 연동 함수
-from glucose_api import fetch_glucose_from_api
+from .glucose_api import fetch_glucose_from_api
 
 
 # =========================================================
@@ -88,8 +90,8 @@ MAX_STEPS = 4
 TIMEOUT = 120
 
 # 진단·처방 조회 과정의 직접 DB 접근을 허용할지 결정한다.
-# 현재는 기존 기능을 보존하기 위해 기본적으로 허용한다.
-ENABLE_PATIENT_RECORD_TOOL = True
+# 별도 인가 경계를 마련하기 전에는 직접 DB 도구를 노출하지 않는다.
+ENABLE_PATIENT_RECORD_TOOL = False
 
 
 # =========================================================
@@ -107,8 +109,6 @@ logger = logging.getLogger("fitif.llm")
 
 SYSTEM_PROMPT = """
 너는 FITIF 헬스케어 서비스의 건강정보 안내 도우미다.
-
-현재 대화 중인 사용자 번호는 {member_id}번이다.
 
 [기본 규칙]
 - 사용자에게 한국어로 알기 쉽게 설명한다.
@@ -167,13 +167,7 @@ TOOLS = [
             ),
             "parameters": {
                 "type": "object",
-                "properties": {
-                    "member_id": {
-                        "type": "integer",
-                        "description": "조회할 사용자 번호"
-                    }
-                },
-                "required": ["member_id"]
+                "properties": {},
             }
         }
     },
@@ -267,7 +261,7 @@ class ChatResponse(BaseModel):
 # 7. 실제 Tool 실행 함수
 # =========================================================
 
-def run_tool(name: str, member_id: int) -> dict:
+def run_tool(name: str, member_id: int, *, bearer_token: str) -> dict:
     """
     Gemma가 요청한 도구를 실제 실행한다.
 
@@ -297,10 +291,11 @@ def run_tool(name: str, member_id: int) -> dict:
             # 5090 → SSH 터널 → 3060 FastAPI
             result = fetch_glucose_from_api(
                 member_id=member_id,
-                limit=3
+                limit=3,
+                bearer_token=bearer_token,
             )
 
-            return result
+            return {key: value for key, value in result.items() if key != "member_id"}
 
         except (ValueError, RuntimeError):
             logger.warning(
@@ -325,6 +320,8 @@ def run_tool(name: str, member_id: int) -> dict:
             }
 
         try:
+            from .patient_tools import get_patient_record
+
             return get_patient_record(member_id)
 
         except ValueError:
@@ -390,7 +387,8 @@ def call_ollama(
 
     # 초기 질문 단계에서만 Tool 정의를 전달한다.
     if enable_tools:
-        payload["tools"] = TOOLS
+        payload["tools"] = [tool for tool in TOOLS if ENABLE_PATIENT_RECORD_TOOL
+                            or tool["function"]["name"] == "get_glucose_readings"]
 
     # Thinking 설정이 명시된 경우 적용한다.
     if THINK in ("true", "false"):
@@ -398,12 +396,14 @@ def call_ollama(
 
     try:
         response = client.post(
-            f"{OLLAMA_URL}/api/chat",
+            f"{loopback_base(OLLAMA_URL)}/api/chat",
             json=payload
         )
 
         response.raise_for_status()
 
+    except ValueError as exc:
+        raise HTTPException(503, "Gemma 연결 설정을 확인해 주세요.") from exc
     except httpx.TimeoutException as exc:
         raise HTTPException(
             status_code=504,
@@ -457,8 +457,10 @@ def health():
 
     try:
         response = httpx.get(
-            f"{OLLAMA_URL}/api/tags",
-            timeout=5
+            f"{loopback_base(OLLAMA_URL)}/api/tags",
+            timeout=5,
+            trust_env=False,
+            follow_redirects=False,
         )
 
         response.raise_for_status()
@@ -492,7 +494,10 @@ def health():
 # =========================================================
 
 @app.post("/chat", response_model=ChatResponse)
-def chat(req: ChatRequest):
+def chat(
+    req: ChatRequest, member: dict = Depends(get_current_member),
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+):
     """
     사용자 질문을 Gemma에 전달하고 최종 답변을 반환한다.
 
@@ -508,6 +513,9 @@ def chat(req: ChatRequest):
     그 결과로 최종 답변을 생성하도록 구성한다.
     """
 
+    if req.member_id != member["member_id"]:
+        raise HTTPException(403, "다른 회원의 기록은 조회할 수 없습니다.")
+
     # 요청 시작 시간 기록
     start = time.monotonic()
 
@@ -518,9 +526,7 @@ def chat(req: ChatRequest):
     messages = [
         {
             "role": "system",
-            "content": SYSTEM_PROMPT.format(
-                member_id=req.member_id
-            )
+            "content": SYSTEM_PROMPT
         },
         {
             "role": "user",
@@ -532,7 +538,7 @@ def chat(req: ChatRequest):
     calls = []
 
     # HTTP 연결을 하나의 요청 처리 과정에서 재사용한다.
-    with httpx.Client(timeout=TIMEOUT) as client:
+    with httpx.Client(timeout=TIMEOUT, trust_env=False, follow_redirects=False) as client:
 
         # -----------------------------------------
         # 10-2. Gemma에게 Tool 선택 요청
@@ -614,7 +620,8 @@ def chat(req: ChatRequest):
             else:
                 result = run_tool(
                     name=name,
-                    member_id=req.member_id
+                    member_id=member["member_id"],
+                    bearer_token=credentials.credentials,
                 )
 
                 executed_names.add(name)
@@ -640,7 +647,7 @@ def chat(req: ChatRequest):
             calls.append({
                 "name": name,
                 "model_arguments": fn.get("arguments") or {},
-                "used_member_id": req.member_id,
+                "used_member_id": member["member_id"],
                 "status": result.get("status")
             })
 

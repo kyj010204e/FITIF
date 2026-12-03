@@ -6,8 +6,9 @@ import { saveStressScore, stressOptions, type StressOption } from "../stress/str
 import "./StressPage.css";
 
 export default function StressPage() {
+  const { member } = useAuth();
   const { key, state } = useLocation();
-  const navigation = readChatNavigation(state, "stress");
+  const navigation = readChatNavigation(state, "stress", member?.member_id);
   const score = navigation?.action.operation === "record" ? navigation.action.value : undefined;
   const initialOption = stressOptions.find((option) => option.score === score);
   return <StressForm key={key} navigation={navigation} initialOption={initialOption} />;

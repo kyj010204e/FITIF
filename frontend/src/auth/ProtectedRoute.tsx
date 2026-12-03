@@ -3,7 +3,7 @@ import { Navigate, Outlet } from "react-router";
 import { useAuth } from "./AuthProvider";
 
 export default function ProtectedRoute() {
-  const { authStatus } = useAuth();
+  const { authStatus, member } = useAuth();
 
   // 쿠키를 이용한 로그인 복구가 끝나기 전에는
   // 로그인 페이지로 이동시키지 않는다.
@@ -29,5 +29,5 @@ export default function ProtectedRoute() {
     return <Navigate to="/login" replace />;
   }
 
-  return <Outlet />;
+  return <Outlet key={member?.member_id} />;
 }

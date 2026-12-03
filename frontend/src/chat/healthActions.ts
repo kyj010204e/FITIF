@@ -14,6 +14,11 @@ export type ChatContext = {
 };
 
 type ChatNavigation = ChatContext & { conversationId: string };
+let activeDraft: { owner: number; navigation: ChatNavigation } | undefined;
+
+export function clearHealthNavigation() {
+  activeDraft = undefined;
+}
 
 export function readHealthAction(value: unknown): HealthAction | undefined {
   if (!value || typeof value !== "object" || !("metric" in value) || !("operation" in value)) return;
@@ -52,40 +57,28 @@ const healthScreens = {
   glucose: { path: "/records/glucose", recordLabel: "혈당 기록하기" },
 } satisfies Record<Metric, { path: string; recordLabel: string }>;
 
-export function getHealthDestination(context: ChatContext, conversationId: string) {
+export function getHealthDestination(context: ChatContext, conversationId: string, owner: number) {
   const { action } = context;
   const screen = healthScreens[action.metric];
+  activeDraft = { owner, navigation: { ...context, conversationId } };
   return {
     path: screen.path,
     label: action.operation === "view" ? "혈당 기록 보기" : screen.recordLabel,
-    state: { ...context, conversationId },
+    state: { turnId: context.turnId },
   };
 }
 
-export function readChatNavigation(value: unknown, metric: Metric): ChatNavigation | undefined {
-  const context = readChatContext(value);
-  if (context?.action.metric !== metric || !value || typeof value !== "object" ||
-    !("conversationId" in value) || typeof value.conversationId !== "string") return;
-  return { ...context, conversationId: value.conversationId };
-}
-
-export function chatStorageKey(memberId: number) {
-  return `fitif:gemma-chat:${memberId}`;
+export function readChatNavigation(value: unknown, metric: Metric, owner?: number): ChatNavigation | undefined {
+  if (!activeDraft || activeDraft.owner !== owner ||
+    !value || typeof value !== "object" || !("turnId" in value)) return;
+  const draft = activeDraft.navigation;
+  if (draft.turnId !== value.turnId || draft.action.metric !== metric) return;
+  const context = readChatContext(draft);
+  return context ? { ...context, conversationId: draft.conversationId } : undefined;
 }
 
 export function clearSavedDraft(memberId: number, navigation: ChatNavigation) {
-  if (navigation.action.operation !== "record") return;
-  try {
-    const key = chatStorageKey(memberId);
-    const threads = JSON.parse(localStorage.getItem(key) ?? "[]");
-    if (!Array.isArray(threads)) return;
-    // 화면을 열었던 초안이 여전히 같을 때만 해제한다.
-    const thread = threads.find((item) =>
-      item?.id === navigation.conversationId && item.context?.turnId === navigation.turnId);
-    if (!thread) return;
-    delete thread.context;
-    localStorage.setItem(key, JSON.stringify(threads));
-  } catch {
-    // 대화 상태 정리 실패와 서버 저장 결과는 서로 독립적이다.
+  if (activeDraft?.owner === memberId && activeDraft.navigation.turnId === navigation.turnId) {
+    clearHealthNavigation();
   }
 }

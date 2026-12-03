@@ -13,11 +13,17 @@ import AppLayout from "./layouts/AppLayout";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import HomePage from "./pages/HomePage";
+import KidneyCdssPage from "./pages/KidneyCdssPage";
 import HealthRecordsPage, {
   WearableRegistrationPage,
 } from "./pages/HealthRecordsPage";
 import GlucosePage from "./pages/GlucosePage";
+import TeamGlucosePage from "./pages/TeamGlucosePage";
+import BloodPressurePage from "./pages/BloodPressurePage";
+import HealthRecordPage from "./pages/HealthRecordPage";
+import "./care.css";
 import ReviewedMedicalDocumentPage from "./pages/ReviewedMedicalDocumentPage";
+import DocumentReviewHistoryPage from "./pages/DocumentReviewHistoryPage";
 import StressPage from "./pages/StressPage";
 import ConditionPage from "./pages/ConditionPage";
 import ChatPage from "./pages/ChatPage";
@@ -73,12 +79,15 @@ function AppRoutes() {
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout />}>
           <Route path="/home" element={<HomePage />} />
-          <Route path="/records" element={<HealthRecordsPage />} />
-          <Route path="/records/glucose" element={<GlucosePage />} />
+          <Route path="/diet" element={<KidneyCdssPage />} />
+          <Route path="/records" element={<><HealthRecordPage /><HealthRecordsPage heading={false} /></>} />
+          <Route path="/records/glucose" element={<TeamGlucosePage />} />
           <Route path="/records/stress" element={<StressPage />} />
           <Route path="/records/condition" element={<ConditionPage />} />
-          <Route path="/glucose" element={<Navigate to="/records/glucose" replace />} />
+          <Route path="/glucose" element={<GlucosePage />} />
+          <Route path="/blood-pressure" element={<BloodPressurePage />} />
           <Route path="/records/documents" element={<ReviewedMedicalDocumentPage />} />
+          <Route path="/records/documents/history/:encounterId?" element={<DocumentReviewHistoryPage />} />
           <Route path="/records/wearables" element={<WearableRegistrationPage />} />
           <Route path="/chat" element={<ChatPage />} />
           <Route path="/profile" element={<ProfilePage />} />

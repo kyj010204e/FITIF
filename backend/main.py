@@ -1,27 +1,43 @@
-"""FITIF 건강정보 조회 및 기록 API."""
+
+"""
+FITIF Health Data API
+
+담당: A파트 (Health Data & Backend)
+
+현재 제공하는 API:
+    GET /                  서버 기본 정보
+    GET /health            서버 실행 상태 확인
+    GET /api/cgm/readings  사용자별 CGM 기록 조회
+
+데이터 출처:
+    PostgreSQL public.cgm_reading_old
+
+주의:
+    현재는 과거 CGM 데이터를 사용하는 개발용 API다.
+    현재 회원의 인증된 세션에서만 조회할 수 있다.
+"""
 
 import json
 import logging
 from datetime import datetime, timezone
 from time import perf_counter
 from uuid import uuid4
-from .routers.glucose import router as glucose_router
-from .routers.auth import (
-    router as auth_router,
-    get_current_member,
-)
-from .routers.glucose_manage import router as glucose_manage_router
-from .routers.gemma_chat import router as gemma_chat_router
-from .routers.stress import router as stress_router
-from .routers.condition import router as condition_router
-import psycopg2
-from fastapi import FastAPI, HTTPException, Query, Depends, Request
 
-from .routers.document_ocr import router as document_ocr_router
-from .routers.document_review import router as document_review_router
+import psycopg2
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 
 # backend 패키지의 DB 연결 함수
-from .database import get_connection
+from .database import cgm_relation, get_connection
+from .routers.auth import get_current_member, owned_member_id, router as auth_router
+from .routers.gemma_chat import router as gemma_chat_router
+from .routers.measurements import router as measurement_router
+from .rag_startup import rag_lifespan
+from .routers.condition import router as condition_router
+from .routers.stress import router as stress_router
+from .routers.document_ocr import router as document_ocr_router
+from .routers.document_review import router as document_review_router
+from .routers.kidney_cdss import router as kidney_router
+from ocr_loader.ocr_router import router as ocr_router
 
 
 # ==============================================
@@ -31,7 +47,8 @@ from .database import get_connection
 app = FastAPI(
     title="FITIF Health Data API",
     description="FITIF 건강정보 조회 및 분석 백엔드",
-    version="0.1.0"
+    version="0.1.0",
+    lifespan=rag_lifespan,
 )
 audit_logger = logging.getLogger("uvicorn.error")
 audit_operations = {
@@ -80,15 +97,18 @@ async def audit_api_request(request: Request, call_next):
         }, ensure_ascii=False))
 
 
-# 사용자 수동 혈당 저장 API 등록
-app.include_router(glucose_router)
+
 app.include_router(auth_router)
-app.include_router(glucose_manage_router)
-app.include_router(stress_router)
-app.include_router(condition_router)
 app.include_router(gemma_chat_router)
+app.include_router(measurement_router)
+app.include_router(ocr_router)
+app.include_router(condition_router)
+app.include_router(stress_router)
 app.include_router(document_ocr_router)
 app.include_router(document_review_router)
+app.include_router(kidney_router)
+
+
 # ==============================================
 # 2. 기본 API
 # ==============================================
@@ -126,19 +146,32 @@ def health_check():
 @app.get("/api/cgm/readings")
 def get_cgm_readings(
     member: dict = Depends(get_current_member),
-    start_at: datetime | None = Query(default=None),
-    end_at: datetime | None = Query(default=None),
-    limit: int = Query(default=100, ge=1, le=500),
+    member_id: int | None = Query(
+        None,
+        ge=1,
+        description="혈당 기록을 조회할 사용자 ID"
+    ),
+    start_at: datetime | None = Query(
+        default=None,
+        description="조회 시작 시각 (시간대 포함)"
+    ),
+    end_at: datetime | None = Query(
+        default=None,
+        description="조회 종료 시각 (시간대 포함)"
+    ),
+    limit: int = Query(
+        default=100,
+        ge=1,
+        le=500,
+        description="최대 조회 건수 (1~500)"
+    )
 ):
-    # JWT에서 확인한 사용자 ID
-    member_id = member["member_id"]
-
     """
     특정 사용자의 CGM 혈당 기록을 조회한다.
 
     매개변수:
         member_id:
-            조회할 사용자 ID. 현재는 개발용으로 전달한다.
+            기존 호출과의 호환을 위한 선택값. 인증 회원과 일치해야 한다.
 
         start_at:
             조회 시작 시각. 해당 시각을 포함한다.
@@ -156,6 +189,7 @@ def get_cgm_readings(
         count는 전체 기간의 데이터 수가 아니라
         이번 요청에서 반환된 레코드 수다.
     """
+    member_id = owned_member_id(member, member_id)
 
     # ------------------------------------------
     # 3-1. 날짜 입력 검증
@@ -201,14 +235,14 @@ def get_cgm_readings(
                     # 사용자가 입력한 값을 SQL 문자열에
                     # 직접 연결하지 않아 SQL Injection을 방지한다.
                     cursor.execute(
-                        """
+                        f"""
                         SELECT
                             reading_id,
                             measured_at,
                             glucose_mg_dl,
                             device,
                             is_interpolated
-                        FROM public.cgm_reading_old
+                        FROM {cgm_relation()}
                         WHERE member_id = %s
 
                           -- 시작 시각이 없으면 조건 생략
@@ -245,7 +279,7 @@ def get_cgm_readings(
             # 오류 발생 여부와 관계없이 연결을 닫는다.
             conn.close()
 
-    except psycopg2.Error as exc:
+    except (psycopg2.Error, ValueError, RuntimeError) as exc:
         # DB 내부 오류나 접속정보를 사용자에게 노출하지 않는다.
         raise HTTPException(
             status_code=503,

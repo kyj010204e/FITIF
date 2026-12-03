@@ -1,3 +1,4 @@
+import { clearHealthNavigation } from "../chat/healthActions";
 
 import {
   createContext,
@@ -199,6 +200,23 @@ export function AuthProvider({
     };
   }, []);
 
+  useEffect(() => {
+    if (!token) return;
+    let expires: unknown;
+    try {
+      expires = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp;
+    } catch { return; }
+    if (typeof expires !== "number" || !Number.isFinite(expires)) return;
+    const timer = window.setTimeout(() => {
+      authGeneration.current++;
+      clearHealthNavigation();
+      setToken(null);
+      setMember(null);
+      setAuthStatus("unauthenticated");
+    }, Math.min(2_147_483_647, Math.max(0, expires * 1000 - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [token]);
+
   // ========================================
   // 6. 로그인
   // ========================================
@@ -207,6 +225,7 @@ export function AuthProvider({
     authGeneration.current += 1;
     const generation = authGeneration.current;
 
+    clearHealthNavigation();
     setToken(null);
     setMember(null);
     setAuthStatus("unauthenticated");
@@ -272,6 +291,7 @@ export function AuthProvider({
 
     // 서버가 Refresh 쿠키를 삭제한 뒤
     // React 메모리의 JWT와 회원정보도 제거한다.
+    clearHealthNavigation();
     setToken(null);
     setMember(null);
     setAuthStatus("unauthenticated");

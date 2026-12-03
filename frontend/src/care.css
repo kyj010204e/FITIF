@@ -1,0 +1,13 @@
+.care-page { padding: 1rem; max-width: 52rem; margin: 0 auto; font-size: 1.125rem; line-height: 1.6; overflow-wrap: anywhere; }
+.care-page h1 { font-size: 1.8rem; }
+.care-card { border: 1px solid #b6c9c4; background: #fff; padding: 1rem; margin: .8rem 0; border-radius: .75rem; color: #172f2a; }
+.care-form { display: grid; gap: .65rem; }
+.care-form label { display: grid; gap: .25rem; }
+.care-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.care-page button, .care-page input, .care-page textarea, .care-actions a { min-height: 48px; font: inherit; }
+.care-page button { padding: .45rem .9rem; border: 1px solid #2b6255; border-radius: .5rem; background: #fff; color: #173e35; cursor: pointer; }
+.care-page button[type="submit"], .care-page button[aria-pressed="true"] { background: #235f51; color: #fff; }
+.care-page button:disabled { opacity: .6; cursor: default; }
+.care-page input:not([type="checkbox"]), .care-page textarea { width: 100%; border: 1px solid #53736b; border-radius: .4rem; padding: .5rem; color: #172f2a; background: white; }
+.care-page input[type="checkbox"] { min-height: 24px; width: 24px; vertical-align: middle; }
+.care-page :focus-visible { outline: 3px solid #0751b1; outline-offset: 3px; }

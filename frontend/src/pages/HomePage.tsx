@@ -1,101 +1,171 @@
-import { ChevronRight, Info, Mic, Send } from "lucide-react";
-import { useState } from "react";
+import { ChevronLeft, ChevronRight, Info, Mic, Send } from "lucide-react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 
 import { useAuth } from "../auth/AuthProvider";
+import { loadCalendarRecordDays } from "../health/calendarRecordDays";
 import HealthSummaryStatus from "../health/HealthSummaryStatus";
-import { homeHealthCards, type HealthSummaryCard } from "./homeHealthCards";
-import { getSummaryPeriod, summaryPeriods } from "./homeSummaryPeriod";
+import { useHealthSummary } from "../health/useHealthSummary";
+import { getStressDate } from "../stress/stressRecords";
+import { homeHealthCards } from "./homeHealthCards";
+import { getSummaryPeriod, type SummaryPeriod } from "./homeSummaryPeriod";
 import "./HomePage.css";
 
-function SummaryMetric({
-  metric,
-  showLabel,
-}: {
-  metric: HealthSummaryCard["metrics"][number];
-  showLabel: boolean;
-}) {
-  const { label, Preview } = metric;
-  const [period, setPeriod] = useState(() => getSummaryPeriod(1));
+const DAY = 24 * 3_600_000;
+const KOREA_OFFSET = 9 * 3_600_000;
+const weekdays = ["일", "월", "화", "수", "목", "금", "토"];
 
-  if (!Preview) {
-    return (
-      <div className="home-card-metric">
-        {showLabel && <span className="home-card-label">{label}</span>}
-        <HealthSummaryStatus status="unavailable" />
-      </div>
-    );
-  }
+const monthTitle = new Intl.DateTimeFormat("ko-KR", {
+  year: "numeric", month: "long", timeZone: "UTC",
+});
+const shortDate = new Intl.DateTimeFormat("ko-KR", {
+  month: "long", day: "numeric", timeZone: "UTC",
+});
+const fullDate = new Intl.DateTimeFormat("ko-KR", {
+  year: "numeric", month: "long", day: "numeric", weekday: "long", timeZone: "UTC",
+});
 
-  return (
-    <div className="home-card-metric">
-      {showLabel && <span className="home-card-label">{label}</span>}
-      <div className="home-card-periods" role="group" aria-label={`${label} 조회 기간`}>
-        {summaryPeriods.map(({ days, label: periodLabel }) => (
-          <button
-            key={days}
-            type="button"
-            aria-pressed={period.days === days}
-            onClick={() => setPeriod(getSummaryPeriod(days))}
-          >
-            {periodLabel}
-          </button>
-        ))}
-      </div>
-      <Preview period={period} />
-    </div>
-  );
+type CalendarView = "week" | "month";
+
+function startOfWeek(day: number) {
+  return day - new Date(day).getUTCDay() * DAY;
 }
 
-function SummaryCard({ card }: { card: HealthSummaryCard }) {
-  const { icon: Icon, title, metrics, href } = card;
-  const titleContent = (
-    <>
-      <span className="home-card-icon"><Icon size={18} aria-hidden="true" /></span>
-      <span>{title}</span>
-    </>
-  );
+function calendarDays(selected: number, view: CalendarView) {
+  const date = new Date(selected);
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth();
+  const first = view === "week" ? startOfWeek(selected) : startOfWeek(Date.UTC(year, month, 1));
+  const count = view === "week" ? 7 : (startOfWeek(Date.UTC(year, month + 1, 0)) - first) / DAY + 7;
+  return Array.from({ length: count }, (_, index) => first + index * DAY);
+}
+
+function movePeriod(selected: number, view: CalendarView, direction: -1 | 1) {
+  if (view === "week") return selected + direction * 7 * DAY;
+  const date = new Date(selected);
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth() + direction;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return Date.UTC(year, month, Math.min(date.getUTCDate(), lastDay));
+}
+
+function DateRecords({ selected, today }: { selected: number; today: number }) {
+  const period = useMemo((): SummaryPeriod => {
+    if (selected === today) return getSummaryPeriod(1);
+    const start = selected - KOREA_OFFSET;
+    return { days: 1, start, end: start + DAY };
+  }, [selected, today]);
 
   return (
-    <article className="home-summary-card">
-      <h2>
-        {href ? (
-          <Link to={href} className="home-card-detail-link">
-            {titleContent}
-            <ChevronRight size={13} aria-hidden="true" />
-          </Link>
-        ) : titleContent}
-      </h2>
-      <div className="home-card-metrics">
-        {metrics.map((metric) => (
-          <SummaryMetric key={metric.id} metric={metric} showLabel={metrics.length > 1} />
-        ))}
-      </div>
-    </article>
+    <section className="home-date-records" aria-labelledby="home-date-title">
+      <h2 id="home-date-title" aria-live="polite">{shortDate.format(selected)} 건강기록</h2>
+      {selected > today ? <p className="home-card-status">아직 기록할 수 없는 날짜예요.</p> : (
+        <ul className="home-record-list">
+          {homeHealthCards.map(({ id, title, icon: Icon, href, Preview }) => (
+            <li key={id}>
+              <Link to={href} className="home-record-link">
+                <span className="home-card-icon"><Icon size={17} aria-hidden="true" /></span>
+                <span>{title}</span>
+                <ChevronRight size={15} aria-hidden="true" />
+              </Link>
+              <div className="home-record-value"><Preview period={period} /></div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
 export default function HomePage() {
   const { member } = useAuth();
   const displayName = member?.name?.trim() || member?.login_id || "회원";
+  // 날짜는 한국 기준으로 선택하고, 달력 계산은 브라우저 시간대에 영향을 받지 않게 한다.
+  const today = Date.parse(getStressDate());
+  const [selected, setSelected] = useState(today);
+  const [view, setView] = useState<CalendarView>("month");
+  const days = calendarDays(selected, view);
+  const first = days[0];
+  const rangeStart = first - KOREA_OFFSET;
+  const rangeEnd = Math.min(first + (days.length - 1) * DAY, today) + DAY - KOREA_OFFSET;
+  const calendarRange = useMemo(() => rangeStart < rangeEnd
+    ? { start: rangeStart, end: rangeEnd }
+    : undefined, [rangeStart, rangeEnd]);
+  const { result: records, retry } = useHealthSummary(calendarRange, loadCalendarRecordDays);
+  const title = view === "month" ? monthTitle.format(selected) :
+    `${shortDate.format(days[0])} – ${shortDate.format(days[6])}`;
+  const periodName = view === "month" ? "달" : "주";
 
   return (
     <div className="home-page home-summary">
       <header className="home-summary-heading">
-        <h1 id="health-summary-title">건강 요약</h1>
+        <h1 id="health-calendar-title">건강 캘린더</h1>
         <p>안녕하세요, {displayName}님!</p>
       </header>
 
-      {homeHealthCards.length > 0 && (
-        <section className="home-summary-grid" aria-labelledby="health-summary-title">
-          <div className="home-summary-figure" aria-hidden="true">
-            <svg viewBox="0 0 110 300" focusable="false">
-              <path d="M55 7c-14 0-22 10-22 23 0 10 5 18 11 23v10L26 71c-8 4-12 12-14 23L5 147c-2 15-3 27-3 35 0 5 7 7 9 1l9-41 6-30 1 58 5 40 2 67-5 10c-2 4 0 7 4 7h11c4 0 6-3 6-7l2-73 3-34 3 34 2 73c0 4 2 7 6 7h11c4 0 6-3 4-7l-5-10 2-67 5-40 1-58 6 30 9 41c2 6 9 4 9-1 0-8-1-20-3-35l-7-53c-2-11-6-19-14-23l-18-8V53c6-5 11-13 11-23 0-13-8-23-22-23Z" />
-            </svg>
+      <section className="home-calendar" aria-labelledby="health-calendar-title">
+        <div className="home-calendar-controls">
+          <div className="home-calendar-views" role="group" aria-label="달력 보기">
+            <button type="button" aria-pressed={view === "week"} onClick={() => setView("week")}>주간</button>
+            <button type="button" aria-pressed={view === "month"} onClick={() => setView("month")}>월간</button>
           </div>
-          {homeHealthCards.map((card) => <SummaryCard key={card.id} card={card} />)}
-        </section>
-      )}
+          <button type="button" className="home-calendar-today" onClick={() => setSelected(today)}>오늘</button>
+        </div>
+        <div className="home-calendar-navigation">
+          <button type="button" aria-label={`이전 ${periodName}`}
+            onClick={() => setSelected((day) => movePeriod(day, view, -1))}>
+            <ChevronLeft size={21} aria-hidden="true" />
+          </button>
+          <h2 aria-live="polite">{title}</h2>
+          <button type="button" aria-label={`다음 ${periodName}`}
+            onClick={() => setSelected((day) => movePeriod(day, view, 1))}>
+            <ChevronRight size={21} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="home-calendar-grid">
+          {weekdays.map((day) => <span key={day} className="home-calendar-weekday">{day}</span>)}
+          {days.map((day) => {
+            const key = new Date(day).toISOString().slice(0, 10);
+            const recorded = records.status === "ready" && records.data.days.has(key);
+            const known = recorded || day > today || (records.status === "ready" && records.data.complete);
+            const recordState = recorded ? "present" : known ? "empty" : "unknown";
+            const recordLabel = recorded ? "기록 있음" : known ? "기록 없음" : "기록 확인 전";
+            return (
+              <button
+                key={day}
+                type="button"
+                className="home-calendar-day"
+                data-outside-month={view === "month" && new Date(day).getUTCMonth() !== new Date(selected).getUTCMonth()}
+                data-record-state={recordState}
+                aria-label={`${fullDate.format(day)}, ${recordLabel}`}
+                aria-current={day === today ? "date" : undefined}
+                aria-pressed={day === selected}
+                onClick={() => setSelected(day)}
+              >
+                <span>{new Date(day).getUTCDate()}</span>
+                <span className="home-calendar-dot" aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
+        <div className="home-calendar-legend">
+          <span data-record-state="present"><span className="home-calendar-dot" aria-hidden="true" />기록 있음</span>
+          <span data-record-state="empty"><span className="home-calendar-dot" aria-hidden="true" />기록 없음</span>
+        </div>
+        {records.status === "loading" && first <= today && (
+          <span className="home-card-status" role="status">기록 표시를 불러오는 중</span>
+        )}
+        {(records.status === "error" || (records.status === "ready" && !records.data.complete)) && (
+          <HealthSummaryStatus status="error" label="캘린더 기록" retry={retry} />
+        )}
+      </section>
+
+      <Link to="/diet" className="home-kidney-card" aria-label="신장 상태와 식단 상세 보기">
+        <div><strong>신장 상태와 식단</strong><span>검증 중</span></div>
+        <p>신장 상태와 식단 분석 화면 보기</p>
+      </Link>
+
+      <DateRecords selected={selected} today={today} />
 
       <Link to="/chat" className="home-summary-chat">
         <span className="home-chat-icon"><Mic size={21} aria-hidden="true" /></span>

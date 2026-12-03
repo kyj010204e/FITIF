@@ -1,4 +1,3 @@
-
 """
 FITIF 회원가입 및 로그인 API
 
@@ -7,16 +6,13 @@ POST /api/auth/login    : 로그인 후 JWT 발급
 GET  /api/auth/me       : 인증된 사용자 조회
 """
 import logging
-logger = logging.getLogger(__name__)
-
-from typing import Literal
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 import jwt
 import psycopg2
-from fastapi import Request as AuditRequest
 
 from fastapi import (
     APIRouter,
@@ -26,19 +22,40 @@ from fastapi import (
     Response,
     status,
 )
-from ..refresh_tokens import (
-    create_refresh_session,
-    rotate_refresh_session,
-    revoke_refresh_session,
-)
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, field_validator
 from pwdlib import PasswordHash
 
 from ..database import get_connection, get_write_connection
+from ..refresh_tokens import create_refresh_session, rotate_refresh_session, revoke_refresh_session
 
 
-router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+class AuthValidationRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                # 검증 오류에는 비밀번호가 포함된 입력이나 본문이 있을 수 있다.
+                return JSONResponse(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    content={"detail": "입력값을 확인해 주세요."},
+                )
+
+        return handle
+
+
+logger = logging.getLogger(__name__)
+router = APIRouter(
+    prefix="/api/auth",
+    tags=["Authentication"],
+    route_class=AuthValidationRoute,
+)
 
 # 비밀번호는 Argon2 방식으로 해싱한다.
 password_hasher = PasswordHash.recommended()
@@ -50,10 +67,6 @@ JWT_ALGORITHM = "HS256"
 JWT_ISSUER = "fitif-api"
 JWT_AUDIENCE = "fitif-web"
 JWT_EXPIRE_MINUTES = 30
-
-# ------------------------------------------
-# Refresh Token 쿠키 설정
-# ------------------------------------------
 
 REFRESH_COOKIE_NAME = "fitif_refresh_token"
 REFRESH_COOKIE_PATH = "/api/auth"
@@ -126,12 +139,9 @@ def clear_refresh_cookie(response: Response) -> None:
     )
 
 
-
 # ------------------------------------------
 # 1. 요청 및 응답 데이터
 # ------------------------------------------
-from typing import Literal
-
 class RegisterRequest(BaseModel):
     # 회원가입 기본 정보
     login_id: str = Field(min_length=4, max_length=20)
@@ -140,7 +150,7 @@ class RegisterRequest(BaseModel):
     # 사용자 개인정보
     name: str = Field(min_length=1, max_length=50)
     sex: Literal["M", "F"]
-    birth_year: int = Field(ge=1900, le=2026)
+    birth_year: int = Field(ge=1900)
 
     # 개인정보 수집·이용 동의는 반드시 True
     privacy_agreed: Literal[True]
@@ -152,6 +162,13 @@ class RegisterRequest(BaseModel):
             raise ValueError(
                 "아이디는 영문 소문자와 숫자 4~20자여야 합니다."
             )
+        return value
+
+    @field_validator("birth_year")
+    @classmethod
+    def validate_birth_year(cls, value: int) -> int:
+        if value > datetime.now(timezone.utc).year:
+            raise ValueError("출생연도가 현재 연도를 초과할 수 없습니다.")
         return value
 
     @field_validator("name")
@@ -182,15 +199,16 @@ class MemberResponse(BaseModel):
 def get_jwt_secret() -> str:
     secret = os.getenv("JWT_SECRET_KEY")
 
-    if not secret or len(secret) < 32:
-        raise RuntimeError(
-            "JWT_SECRET_KEY must be configured securely"
+    if not secret or not secret.strip() or len(secret.encode("utf-8")) < 32:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication temporarily unavailable",
         )
 
     return secret
 
 
-def create_access_token(member_id: int) -> str:
+def create_access_token(member_id: int, secret: str) -> str:
     now = datetime.now(timezone.utc)
 
     payload = {
@@ -204,7 +222,7 @@ def create_access_token(member_id: int) -> str:
 
     return jwt.encode(
         payload,
-        get_jwt_secret(),
+        secret,
         algorithm=JWT_ALGORITHM,
     )
 
@@ -217,11 +235,19 @@ def unauthorized() -> HTTPException:
     )
 
 
+def owned_member_id(member: dict, requested_id: int | None = None) -> int:
+    """Treat a compatibility member selector as an assertion, never as authority."""
+    owner = member["member_id"]
+    if requested_id is not None and (type(requested_id) is not int or requested_id != owner):
+        raise HTTPException(403, "다른 회원의 기록에 접근할 수 없습니다.")
+    return owner
+
+
 def get_current_member(
-    request: AuditRequest,
     credentials: HTTPAuthorizationCredentials | None = Depends(
         bearer_scheme
     ),
+    request: Request = None,
 ) -> dict:
     """
     JWT 검증 후 실제 DB 회원을 조회한다.
@@ -271,7 +297,7 @@ def get_current_member(
         finally:
             conn.close()
 
-    except psycopg2.Error as exc:
+    except (psycopg2.Error, RuntimeError, ValueError) as exc:
         raise HTTPException(
             status_code=503,
             detail="Database temporarily unavailable",
@@ -280,11 +306,12 @@ def get_current_member(
     if row is None:
         raise unauthorized()
 
-    request.state.audit_user_id = row[0]
+    if request is not None:
+        request.state.audit_user_id = row[0]
     return {
         "member_id": row[0],
         "login_id": row[1],
-	"name": row[2],
+        "name": row[2],
     }
 
 
@@ -298,6 +325,8 @@ def get_current_member(
     response_model=MemberResponse,
 )
 def register(data: RegisterRequest):
+    get_jwt_secret()
+
     # 비밀번호 원문은 DB에 저장하지 않는다.
     hashed_password = password_hasher.hash(data.password)
 
@@ -335,16 +364,22 @@ def register(data: RegisterRequest):
             conn.close()
 
     except psycopg2.errors.UniqueViolation as exc:
+        if exc.diag.constraint_name != "member_login_id_uk":
+            raise HTTPException(
+                status_code=503,
+                detail="회원가입 처리 중 DB 오류가 발생했습니다.",
+            ) from exc
+
         raise HTTPException(
             status_code=409,
             detail="이미 사용 중인 아이디입니다.",
         ) from exc
 
-    except psycopg2.Error as exc:
+    except (psycopg2.Error, RuntimeError, ValueError) as exc:
         # PostgreSQL 오류 코드를 서버 로그에만 기록
         logger.error(
             "Registration DB error: SQLSTATE=%s, TYPE=%s",
-            exc.pgcode,
+            getattr(exc, "pgcode", None),
             type(exc).__name__,
         )
 
@@ -356,7 +391,7 @@ def register(data: RegisterRequest):
     return {
         "member_id": row[0],
         "login_id": row[1],
-	"name" : data.name,
+        "name": data.name,
     }
 
 
@@ -365,12 +400,13 @@ def register(data: RegisterRequest):
 # ------------------------------------------
 
 @router.post("/login")
-def login(
-    data: LoginRequest,
-    request: Request,
-    response: Response,
-):
-    verify_auth_origin(request)
+def login(data: LoginRequest, request: Request, response: Response):
+    origin = request.headers.get("origin")
+    if origin is not None:
+        verify_auth_origin(request)
+    response.headers["Cache-Control"] = "no-store"
+    secret = get_jwt_secret()
+
     try:
         conn = get_connection()
 
@@ -389,7 +425,7 @@ def login(
         finally:
             conn.close()
 
-    except psycopg2.Error as exc:
+    except (psycopg2.Error, RuntimeError, ValueError) as exc:
         raise HTTPException(
             status_code=503,
             detail="Database temporarily unavailable",
@@ -419,38 +455,19 @@ def login(
             detail="아이디 또는 비밀번호가 올바르지 않습니다.",
         )
 
+    token = create_access_token(member_id, secret)
+    if origin is not None:
+        try:
+            refresh_token, expires_at = create_refresh_session(member_id)
+        except (psycopg2.Error, RuntimeError, ValueError):
+            raise HTTPException(503, "로그인 세션을 생성하지 못했습니다.") from None
+        set_refresh_cookie(response, refresh_token, expires_at)
 
-    # 기존 Access Token 발급
-    token = create_access_token(member_id)
-
-    # 자동 로그인 세션 생성 및 쿠키 설정
-    try:
-        refresh_token, refresh_expires_at = (
-            create_refresh_session(member_id)
-        )
-    except psycopg2.Error as exc:
-        logger.error(
-            "Refresh session creation failed: SQLSTATE=%s",
-            exc.pgcode,
-        )
-        raise HTTPException(
-            status_code=503,
-            detail="로그인 세션 생성 중 오류가 발생했습니다.",
-        ) from exc
-
-    set_refresh_cookie(
-        response,
-        refresh_token,
-        refresh_expires_at,
-    )
-
-    # 기존 React에서 사용하던 응답 형식 유지
     return {
         "access_token": token,
         "token_type": "bearer",
         "expires_in": JWT_EXPIRE_MINUTES * 60,
     }
-
 
 
 # ------------------------------------------
@@ -464,16 +481,13 @@ def get_me(
     return member
 
 
-# ------------------------------------------
-# 6. Refresh Token을 통한 자동 로그인
-# ------------------------------------------
-
 @router.post("/refresh")
 def refresh_login(
     request: Request,
     response: Response,
 ):
     verify_auth_origin(request)
+    response.headers["Cache-Control"] = "no-store"
 
     refresh_token = request.cookies.get(
         REFRESH_COOKIE_NAME
@@ -483,11 +497,12 @@ def refresh_login(
         raise unauthorized()
 
     try:
+        secret = get_jwt_secret()
         result = rotate_refresh_session(refresh_token)
-    except psycopg2.Error as exc:
+    except (psycopg2.Error, RuntimeError, ValueError) as exc:
         logger.error(
             "Refresh DB error: SQLSTATE=%s",
-            exc.pgcode,
+            getattr(exc, "pgcode", None),
         )
         raise HTTPException(
             status_code=503,
@@ -495,7 +510,6 @@ def refresh_login(
         ) from exc
 
     if result is None:
-        clear_refresh_cookie(response)
         raise unauthorized()
 
     new_token, expires_at, member_id = result
@@ -509,7 +523,7 @@ def refresh_login(
 
     # 기존과 동일한 Access Token 발급
     return {
-        "access_token": create_access_token(member_id),
+        "access_token": create_access_token(member_id, secret),
         "token_type": "bearer",
         "expires_in": JWT_EXPIRE_MINUTES * 60,
     }
@@ -525,6 +539,7 @@ def logout(
     response: Response,
 ):
     verify_auth_origin(request)
+    response.headers["Cache-Control"] = "no-store"
 
     refresh_token = request.cookies.get(
         REFRESH_COOKIE_NAME
@@ -533,10 +548,10 @@ def logout(
     if refresh_token:
         try:
             revoke_refresh_session(refresh_token)
-        except psycopg2.Error as exc:
+        except (psycopg2.Error, RuntimeError, ValueError) as exc:
             logger.error(
                 "Logout DB error: SQLSTATE=%s",
-                exc.pgcode,
+                getattr(exc, "pgcode", None),
             )
             raise HTTPException(
                 status_code=503,

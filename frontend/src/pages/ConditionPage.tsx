@@ -10,7 +10,7 @@ import "./StressPage.css";
 export default function ConditionPage() {
   const { member } = useAuth();
   const location = useLocation();
-  const navigation = readChatNavigation(location.state, "condition");
+  const navigation = readChatNavigation(location.state, "condition", member?.member_id);
   return <ConditionForm key={`${member?.member_id}:${location.key}`} navigation={navigation} />;
 }
 
