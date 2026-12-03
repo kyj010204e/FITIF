@@ -90,7 +90,8 @@ function AppRoutes() {
           <Route path="/records/documents" element={<ReviewedMedicalDocumentPage />} />
           <Route path="/records/documents/history/:encounterId?" element={<DocumentReviewHistoryPage />} />
           <Route path="/records/wearables" element={<WearableRegistrationPage />} />
-          <Route path="/chat" element={<ChatPage />} />
+          <Route path="/chat" element={<MultimodalChatPage />} />
+          <Route path="/chat/assistant" element={<ChatPage />} />
           <Route path="/chat/record" element={<MultimodalChatPage />} />
           <Route path="/profile" element={<ProfilePage />} />
         </Route>

@@ -770,7 +770,7 @@ function GlucoseScreen({ navigation, calendarDate }: {
     <main className="glucose-page">
       {/* 상단 제목 */}
       <div className="glucose-page-header">
-        <Link to={navigation ? "/chat" : calendarDateLink("/home", calendarDate)}
+        <Link to={navigation ? "/chat/assistant" : calendarDateLink("/home", calendarDate)}
           state={navigation ? { conversationId: navigation.conversationId } : undefined}
           className="glucose-back-link">
           <ArrowLeft size={18} />

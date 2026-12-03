@@ -1,11 +1,10 @@
-import { Mic, Paperclip, Send } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../auth/useAuth";
 import { calendarDateLink, readCalendarDate, toKoreaDateTime } from "../health/calendarDate";
 import { errorMessage, patientRequest, RECORDS_CHANGED } from "../measurementApi";
 import { getStressDate } from "../stress/stressRecords";
-import "./ChatPage.css";
+import "./MultimodalChatPage.css";
 
 type Draft = {
   diet: { food_summary: string } | null;
@@ -196,74 +195,102 @@ function RecordChat({ calendarDate }: { calendarDate?: string }) {
   const hasMeasurements = draft && measurements.some(([key]) => draft[key] !== null);
 
   return (
-    <section className="voice-chat" aria-labelledby="record-chat-title">
-      <header className="voice-chat__header">
-        <h1 id="record-chat-title">채팅으로 기록</h1>
-        <Link to={calendarDate ? calendarDateLink("/home", calendarDate) : "/chat"}>
-          {calendarDate ? "캘린더" : "도우미 채팅"}
-        </Link>
+    <section className="multimodal-chat-page" aria-labelledby="record-chat-title">
+      <header className="chat-topbar">
+        <h1 id="record-chat-title">FITIF 멀티모달 건강 기록 채팅</h1>
+        <nav className="chat-nav-links" aria-label="건강 기록 메뉴">
+          <Link to={calendarDateLink("/home", calendarDate)}>홈 캘린더</Link>
+          <Link to="/diet">신장·대사 CDSS</Link>
+          <Link to="/records">기록 조회</Link>
+          <Link to="/chat/assistant">건강 도우미</Link>
+        </nav>
       </header>
-      <label className="voice-chat__record-field">기록 날짜
+      <label className="chat-date-bar">캘린더 연동 기준 날짜
         <input type="date" value={date} max={getStressDate()} required
           disabled={busy || !!calendarDate || !!draft} onChange={event => setDate(event.target.value)} />
       </label>
 
-      <div ref={transcript} className="voice-chat__messages" role="log" aria-label="기록 채팅 메시지" tabIndex={0}>
-        {!messages.length && <p className="voice-chat__intro">측정값을 입력하거나 사진을 첨부해 주세요.</p>}
-        {messages.map(({ role, text: content }, index) => (
-          <p className={`voice-chat__message voice-chat__message--${role}`} key={index}>{content}</p>
+      <div className="chat-quick-chips" role="group" aria-label="기록 입력 예시">
+        {[
+          ["식단 예시 입력", "점심으로 김치볶음밥 1공기를 먹었어"],
+          ["복약 예시 입력", "아침 식후에 메트포르민을 복용했어"],
+          ["혈당·혈압 예시", "식후 혈당 118이고 혈압 126/82 나왔어"],
+        ].map(([label, example]) => (
+          <button type="button" key={label} disabled={busy || listening}
+            onClick={() => { setText(example); setDictated(false); }}>+ {label}</button>
         ))}
-        {draft && <form className="voice-chat__details voice-chat__confirm" onSubmit={save} aria-label="추출 결과 확인">
-          {draft.diet && <p>추출한 식단 · {draft.diet.food_summary}</p>}
-          {draft.medications.length > 0 && <p>추출한 약물 · {draft.medications.map(item => item.drug_name).join(", ")}</p>}
-          {(draft.diet || draft.medications.length > 0) && <p>식단과 복약은 추출 결과를 확인할 수 있어요.</p>}
-          {hasMeasurements && <>
-            {measurements.map(([key, label]) => <label key={key} className="voice-chat__record-field">{label}
-              <input type="number" min={key === "glucose_mg_dl" ? "0.1" : "1"}
-                max={key === "glucose_mg_dl" ? "1000" : "500"} step={key === "glucose_mg_dl" ? "0.1" : "1"}
-                value={draft[key] ?? ""} disabled={busy} onChange={event => {
-                  const value = event.target.valueAsNumber;
-                  setDraft({ ...draft, [key]: Number.isFinite(value) ? value : null });
-                }} />
-            </label>)}
-            <label className="voice-chat__record-field">측정 시각 (한국시간)
-              <input type="time" value={time} max={date === getStressDate() ? toKoreaDateTime().slice(11) : undefined}
-                required disabled={busy} onChange={event => setTime(event.target.value)} />
-            </label>
-          </>}
-          <div className="voice-chat__actions">
-            {hasMeasurements && <button type="submit" disabled={busy || !date}>측정값 확인 후 저장</button>}
-            <button type="button" disabled={busy} onClick={() => { setDraft(undefined); setTime(""); }}>초안 취소</button>
-          </div>
-        </form>}
-        {busy && <p className="voice-chat__status" role="status">요청을 처리하고 있어요…</p>}
-        {error && <p className="voice-chat__error" role="alert">{error}</p>}
       </div>
 
-      <form className="voice-chat__input" onSubmit={send}>
-        {attachment && <div className="voice-chat__actions">
-          <span>{attachment.name}</span>
-          <button type="button" disabled={busy} onClick={() => setAttachment(undefined)}>첨부 제거</button>
+      <div ref={transcript} className="chat-stream" role="log" aria-label="기록 채팅 메시지" tabIndex={0}>
+        <p className="chat-bubble assistant">
+          식단, 복약, 혈당·혈압을 입력하거나 사진을 첨부해 주세요.
+        </p>
+        {messages.map(({ role, text: content }, index) => (
+          <p className={`chat-bubble ${role}`} key={index}>{content}</p>
+        ))}
+        {busy && <p className="chat-status" role="status">요청을 처리하고 있어요…</p>}
+      </div>
+
+      {draft && <form className="chat-confirm-card" onSubmit={save} aria-labelledby="multimodal-draft-title">
+        <h2 id="multimodal-draft-title">추출 결과 확인 ({date})</h2>
+        {draft.diet && <p className="extract-box">추출한 식단 · {draft.diet.food_summary}</p>}
+        {draft.medications.length > 0 && (
+          <p className="extract-box">추출한 약물 · {draft.medications.map(item => item.drug_name).join(", ")}</p>
+        )}
+        {(draft.diet || draft.medications.length > 0) && <p>식단과 복약은 추출 결과를 확인할 수 있어요.</p>}
+        {hasMeasurements && <div className="extract-box">
+          {measurements.map(([key, label]) => <label key={key} className="chat-record-field">{label}
+            <input type="number" min={key === "glucose_mg_dl" ? "0.1" : "1"}
+              max={key === "glucose_mg_dl" ? "1000" : "500"} step={key === "glucose_mg_dl" ? "0.1" : "1"}
+              value={draft[key] ?? ""} disabled={busy} onChange={event => {
+                const value = event.target.valueAsNumber;
+                setDraft({ ...draft, [key]: Number.isFinite(value) ? value : null });
+              }} />
+          </label>)}
+          <label className="chat-record-field">측정 시각 (한국시간)
+            <input type="time" value={time} max={date === getStressDate() ? toKoreaDateTime().slice(11) : undefined}
+              required disabled={busy} onChange={event => setTime(event.target.value)} />
+          </label>
         </div>}
-        {dictated && <p className="voice-chat__hint">인식한 문장을 확인한 뒤 보내 주세요.</p>}
-        <div className="voice-chat__composer">
-          <input ref={fileField} type="file" hidden accept="image/jpeg,image/png,image/webp"
-            onChange={event => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file) void attach(file);
-            }} />
-          <button type="button" aria-label="사진 첨부" disabled={busy || listening}
-            onClick={() => fileField.current?.click()}><Paperclip size={18} aria-hidden="true" /></button>
-          {RecognitionClass && <button type="button" aria-label="음성 입력 시작" disabled={busy || listening}
-            onClick={dictate}><Mic size={18} aria-hidden="true" /></button>}
-          <textarea aria-label="기록할 내용" placeholder={listening ? "듣는 중…" : "기록할 내용 입력"}
-            rows={1} value={text} maxLength={3500} readOnly={busy || listening}
-            onChange={event => setText(event.target.value)} />
-          <button className="voice-chat__send" type="submit" aria-label="기록 분석"
-            disabled={busy || listening || !date || (!text.trim() && !attachment)}><Send size={19} aria-hidden="true" /></button>
+        <div className="chat-tool-btns">
+          {hasMeasurements && <button className="btn-primary" type="submit" disabled={busy || !date}>측정값 확인 후 저장</button>}
+          <button className="btn-secondary" type="button" disabled={busy}
+            onClick={() => { setDraft(undefined); setTime(""); }}>초안 취소</button>
+        </div>
+      </form>}
+
+      <form className="chat-composer" onSubmit={send}>
+        {attachment && <div className="chat-tool-btns">
+          <span>{attachment.name}</span>
+          <button className="btn-secondary" type="button" disabled={busy}
+            onClick={() => setAttachment(undefined)}>첨부 제거</button>
+        </div>}
+        {dictated && <p className="chat-status">인식한 문장을 확인한 뒤 보내 주세요.</p>}
+        <textarea aria-label="기록할 내용" placeholder={listening ? "듣는 중…" : "기록할 내용을 입력해 주세요"}
+          rows={3} value={text} maxLength={3500} readOnly={busy || listening} onChange={event => setText(event.target.value)}
+          onKeyDown={event => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }} />
+        <div className="chat-toolbar">
+          <div className="chat-tool-btns">
+            <input ref={fileField} type="file" hidden accept="image/jpeg,image/png,image/webp"
+              onChange={event => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void attach(file);
+              }} />
+            <button className="btn-secondary" type="button" disabled={busy || listening}
+              onClick={() => fileField.current?.click()}>사진/처방전 OCR</button>
+            {RecognitionClass && <button className="btn-secondary" type="button" disabled={busy || listening}
+              onClick={dictate}>{listening ? "듣는 중…" : "음성 입력"}</button>}
+          </div>
+          <button className="btn-primary" type="submit" aria-label="기록 분석"
+            disabled={busy || listening || !date || (!text.trim() && !attachment)}>전송 및 분석</button>
         </div>
       </form>
+      {error && <p className="chat-error" role="alert">{error}</p>}
     </section>
   );
 }
