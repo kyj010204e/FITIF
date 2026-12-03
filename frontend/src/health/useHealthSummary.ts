@@ -1,22 +1,20 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../auth/AuthProvider";
-import type { SummaryPeriod } from "../pages/homeSummaryPeriod";
-
-export type SummaryLoader<T> = (
+type SummaryLoader<T, Range> = (
   token: string,
-  period: SummaryPeriod | undefined,
+  period: Range | undefined,
   signal: AbortSignal,
 ) => Promise<T>;
 
 type Settled<T> = { status: "ready"; data: T } | { status: "error" };
 
-export function useHealthSummary<T>(period: SummaryPeriod | undefined, load: SummaryLoader<T>) {
+export function useHealthSummary<T, Range>(period: Range | undefined, load: SummaryLoader<T, Range>) {
   const { token } = useAuth();
   const [attempt, setAttempt] = useState(0);
   const [previous, setPrevious] = useState<{
     token: string;
-    period: SummaryPeriod | undefined;
-    load: SummaryLoader<T>;
+    period: Range | undefined;
+    load: SummaryLoader<T, Range>;
     attempt: number;
     result: Settled<T>;
   }>();

@@ -289,6 +289,7 @@ export default function ReviewedMedicalDocumentPage() {
     <section className="health-records ocr-review" aria-labelledby="medical-document-title">
       <Link to="/records" className="health-records__back"><ArrowLeft size={18} aria-hidden="true" />건강기록</Link>
       <h1 id="medical-document-title">의료문서 등록</h1>
+      <Link to="/records/documents/history" className="health-records__back">검수 기록 보기</Link>
       {!draft && (
         <form className="ocr-review__panel" onSubmit={recognize} aria-busy={busy === "ocr"}>
           <label htmlFor="medical-document-file">처방전·진단서·검사결과지 사진</label>

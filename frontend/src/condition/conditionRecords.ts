@@ -13,7 +13,7 @@ type ConditionRecord = { recorded_on: string; score: ConditionScore };
 
 const koreanDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" });
 
-export async function loadConditionSummary(token: string, period: SummaryPeriod | undefined, signal: AbortSignal) {
+export async function loadConditionSummary(token: string, period: Pick<SummaryPeriod, "start" | "end"> | undefined, signal: AbortSignal) {
   if (!period) throw new Error("컨디션 조회 기간이 없어요.");
   const query = new URLSearchParams({
     start: koreanDate.format(period.start),

@@ -18,3 +18,52 @@ venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# FITIF AI: medical source files, generated text, and search artifacts
+/medical_rag/sources/raw/
+/medical_rag/sources/**/*.[pP][dD][fF]
+/medical_rag/ingestion/extracted/
+/medical_rag/ingestion/chunks/
+/medical_rag/ingestion/cache/
+/medical_rag/retrieval/embeddings/
+/medical_rag/retrieval/indexes/
+/medical_rag/embeddings/
+/medical_rag/indexes/
+/ocr_loader/input/
+
+# FITIF AI: Gemma and speech weights, LoRA/QLoRA training artifacts
+/medical_rag/models/
+/ai_artifacts/
+/llm_app/models/
+*.[gG][gG][uU][fF]
+*.[sS][aA][fF][eE][tT][eE][nN][sS][oO][rR][sS]
+pytorch_model*.bin
+adapter_model.bin
+*.ckpt
+
+# FITIF AI: private recordings, patient datasets, and local secrets
+/ai_data/private/
+/ai_data/training/
+/ai_data/secrets/
+/secrets/
+
+# FITIF AI: local DB files and backups
+*.dump
+*.bak
+*.sqlite
+*.sqlite3
+*.db
+*.sql.gz
+
+# FITIF AI: key and token files
+*.pem
+*.key
+*.p12
+*.pfx
+*.token
+
+# FITIF AI: runtime logs and temporary files
+/logs/
+/tmp/
+*.log
+*.tmp

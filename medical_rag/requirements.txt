@@ -1,0 +1,5 @@
+# FITIF Medical RAG dependencies
+# Python 3.11 or later
+# Baseline verified with Python 3.11.9
+
+pypdf==6.21.4

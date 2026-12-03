@@ -1,4 +1,4 @@
-import GlucoseTrendChart from "../components/GlucoseTrendChart";
+
 import {
   useCallback,
   useEffect,
@@ -7,7 +7,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { Link, useLocation } from "react-router";
+import { Link } from "react-router";
 import {
   ArrowLeft,
   Droplets,
@@ -19,8 +19,7 @@ import {
   Trash2,
 } from "lucide-react";
 
-import { useAuth } from "../auth/AuthProvider";
-import { clearSavedDraft, readChatNavigation, type GlucosePeriod } from "../chat/healthActions";
+import { useAuth } from "../auth/useAuth";
 import "./GlucosePage.css";
 
 // ==============================================
@@ -191,20 +190,10 @@ function parseReadings(data: unknown): GlucoseReading[] {
 // ==============================================
 
 export default function GlucosePage() {
-  const { key, state } = useLocation();
-  return <GlucoseScreen key={key} navigation={readChatNavigation(state, "glucose")} />;
-}
-
-function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatNavigation> }) {
   const { token, member } = useAuth();
 
   // 입력 폼
-  const action = navigation?.action;
-  const formSection = useRef<HTMLElement>(null);
-  const recordsSection = useRef<HTMLElement>(null);
-  const [glucose, setGlucose] = useState(
-    action?.operation === "record" && action.value !== undefined ? String(action.value) : "",
-  );
+  const [glucose, setGlucose] = useState("");
   const [measuredAt, setMeasuredAt] = useState(getLocalDateTime);
 
   const [measurementContext, setMeasurementContext] =
@@ -217,39 +206,35 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
 
   // DB에서 조회한 혈당 데이터
   const [readings, setReadings] = useState<GlucoseReading[]>([]);
-  // 기록 목록의 기간 필터
-  // 기본값은 오늘
-  const [recordFilter, setRecordFilter] = useState<GlucosePeriod>(
-    action?.operation === "view" ? action.period : "today",
-  );
 
-  useEffect(() => {
-    if (!action) return;
-    const section = action.operation === "view" ? recordsSection : formSection;
-    section.current?.scrollIntoView({ block: "start" });
-    section.current?.focus({ preventScroll: true });
-  }, [action]);
+  // 현재 수정할 기록 ID
+  const [editingId, setEditingId] = useState<number | null>(null);
 
-    // 현재 수정할 기록 ID
-    const [editingId, setEditingId] = useState<number | null>(null);
+  // 현재 삭제 중인 기록 ID
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
-    // 현재 삭제 중인 기록 ID
-    const [deletingId, setDeletingId] = useState<number | null>(null);
+  // 비동기 요청 상태
+  const [loading, setLoading] = useState(true);
+  const activeLoad = useRef<{ request?: AbortController } | null>(null);
+  const [saving, setSaving] = useState(false);
 
-    // 비동기 요청 상태
-    const [loading, setLoading] = useState(true);
-    const [saving, setSaving] = useState(false);
-
-    // 조회 오류와 저장·삭제 오류를 별도로 관리
-    const [loadError, setLoadError] = useState("");
-    const [formError, setFormError] = useState("");
-    const [success, setSuccess] = useState("");
+  // 조회 오류와 저장·삭제 오류를 별도로 관리
+  const [loadError, setLoadError] = useState("");
+  const [formError, setFormError] = useState("");
+  const [success, setSuccess] = useState("");
 
   // ============================================
   // 5. 혈당 기록 조회 (GET)
   // ============================================
 
   const loadReadings = useCallback(async (): Promise<boolean> => {
+    const scope = activeLoad.current;
+    if (!scope) return false;
+
+    scope.request?.abort();
+    const request = new AbortController();
+    scope.request = request;
+
     if (!token) {
       setReadings([]);
       setLoadError("로그인 정보가 없습니다.");
@@ -268,6 +253,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
           Authorization: `Bearer ${token}`,
         },
         cache: "no-store",
+        signal: request.signal,
       });
 
       if (!response.ok) {
@@ -289,9 +275,11 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
           new Date(a.measured_at).getTime(),
       );
 
+      if (request.signal.aborted) return false;
       setReadings(parsed);
       return true;
     } catch (err) {
+      if (request.signal.aborted) return false;
       setLoadError(
         err instanceof Error
           ? err.message
@@ -301,51 +289,24 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
       // 조회에 실패했다고 기존 기록을 삭제하지 않는다.
       return false;
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }, [token]);
 
-  const loadCgmReadings = useCallback(
-    async (start: number, end: number, signal: AbortSignal) => {
-      if (!token) return [];
-
-      const records: GlucoseReading[] = [];
-
-      // 요청당 500건 제한을 고려해 최대 24시간씩 조회한다.
-      for (let from = start; from < end; ) {
-        const to = Math.min(from + 86_400_000, end);
-        const params = new URLSearchParams({
-          start_at: new Date(from).toISOString(),
-          end_at: new Date(to).toISOString(),
-          limit: "500",
-        });
-
-        const response = await fetch(`/api/cgm/readings?${params}`, {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-          signal,
-        });
-
-        if (!response.ok) {
-          throw new Error(await getApiError(response, "CGM 기록을 불러오지 못했습니다."));
-        }
-
-        const batch = parseReadings(await response.json());
-        if (batch.length === 500) {
-          throw new Error("CGM 조회 한도에 도달했습니다. 조회 기간을 줄여 주세요.");
-        }
-
-        records.push(...batch);
-        from = to;
-      }
-
-      return records;
-    },
-    [token],
-  );
   // 페이지가 처음 열릴 때 혈당 기록 조회
   useEffect(() => {
-    void loadReadings();
+    const scope: { request?: AbortController } = {};
+    activeLoad.current = scope;
+
+    // 정리된 effect의 첫 조회는 시작하지 않는다.
+    queueMicrotask(() => {
+      if (activeLoad.current === scope) void loadReadings();
+    });
+
+    return () => {
+      activeLoad.current = null;
+      scope.request?.abort();
+    };
   }, [loadReadings]);
 
   // ============================================
@@ -493,8 +454,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
         );
       }
 
-      // 성공한 경우에만 입력 폼과 채팅의 초안을 정리한다.
-      if (!isEditing && navigation && member) clearSavedDraft(member.member_id, navigation);
+      // 성공한 경우에만 입력 폼 초기화
       resetForm();
 
       // DB에서 최신 기록을 다시 가져온다.
@@ -593,126 +553,29 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
   // 10. 조회된 혈당 기록 요약
   // ============================================
 
-
-  // ============================================
-  // 10. 혈당 요약
-  // 최근 혈당: 전체 조회 기록 중 최신값
-  // 평균 혈당: 최근 72시간 측정값 기준
-  // ============================================
-
   const summary = useMemo(() => {
-    const now = Date.now();
-    const cutoff = now - 3 * 24 * 60 * 60 * 1000;
-
-    // 전체 기록 중 가장 최근 측정값
-    const sorted = readings
-      .filter(
-        (item) =>
-          Number.isFinite(
-            new Date(item.measured_at).getTime(),
-          ) &&
-          Number.isFinite(
-            Number(item.glucose_mg_dl),
-          ),
-      )
-      .sort(
-        (a, b) =>
-          new Date(b.measured_at).getTime() -
-          new Date(a.measured_at).getTime(),
-      );
-
-    const latest =
-      sorted.length > 0
-        ? Number(sorted[0].glucose_mg_dl)
-        : null;
-
-    // 최근 3일(72시간) 측정 기록
-    const recentValues = readings
-      .filter((item) => {
-        const time = new Date(
-          item.measured_at,
-        ).getTime();
-
-        return (
-          Number.isFinite(time) &&
-          time >= cutoff &&
-          time <= now
-        );
-      })
+    const values = readings
       .map((item) => Number(item.glucose_mg_dl))
       .filter((value) => Number.isFinite(value));
 
-    if (recentValues.length === 0) {
+    if (values.length === 0) {
       return {
-        latest,
+        latest: null as number | null,
         average: null as number | null,
-        count: 0,
       };
     }
 
-    const total = recentValues.reduce(
+    const total = values.reduce(
       (sum, value) => sum + value,
       0,
     );
 
     return {
-      latest,
-      average:
-        Math.round(
-          (total / recentValues.length) * 10,
-        ) / 10,
-      count: recentValues.length,
+      latest: Number(readings[0].glucose_mg_dl),
+      average: Math.round((total / values.length) * 10) / 10,
     };
   }, [readings]);
 
-  // ============================================
-  // 기록 목록 기간별 필터
-  // ============================================
-
-  const filteredReadings = useMemo(() => {
-    if (recordFilter === "all") {
-      return readings;
-    }
-
-    const now = new Date();
-    const nowTime = now.getTime();
-
-    // 오늘 00:00:00 (브라우저 로컬 시간)
-    const todayStart = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-    ).getTime();
-
-    const cutoff =
-      recordFilter === "today"
-        ? todayStart
-        : nowTime -
-          (recordFilter === "3days" ? 3 : 7) *
-            24 *
-            60 *
-            60 *
-            1000;
-
-    return readings.filter((reading) => {
-      const timestamp = new Date(
-        reading.measured_at,
-      ).getTime();
-
-      return (
-        Number.isFinite(timestamp) &&
-        timestamp >= cutoff &&
-        timestamp <= nowTime
-      );
-    });
-  }, [readings, recordFilter]);
-
-  const recordFilterLabel: Record<GlucosePeriod, string> = {
-    today: "오늘",
-    "3days": "최근 3일",
-    "7days": "최근 7일",
-    all: "전체",
-  };
   // ============================================
   // 11. 화면 렌더링
   // ============================================
@@ -721,11 +584,9 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
     <main className="glucose-page">
       {/* 상단 제목 */}
       <div className="glucose-page-header">
-        <Link to={navigation ? "/chat" : "/home"}
-          state={navigation ? { conversationId: navigation.conversationId } : undefined}
-          className="glucose-back-link">
+        <Link to="/home" className="glucose-back-link">
           <ArrowLeft size={18} />
-          {navigation ? "대화로 돌아가기" : "홈으로 돌아가기"}
+          홈으로 돌아가기
         </Link>
 
         <div className="glucose-title-row">
@@ -771,7 +632,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
         <div className="glucose-summary-card">
           <span className="glucose-summary-label">
             <ChartNoAxesColumn size={17} />
-            최근 3일 평균 혈당
+            평균 혈당
           </span>
 
           <div className="glucose-summary-value">
@@ -782,19 +643,16 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
           </div>
 
           <p>
-            최근 3일 측정 기록 {summary.count}건 기준
+            현재 조회된 {readings.length}개 기록 기준
           </p>
         </div>
       </section>
-
-      {/* 혈당 시계열 그래프 */}
-      <GlucoseTrendChart readings={readings} loadCgmReadings={loadCgmReadings} />
 
       {/* ======================================
           혈당 입력 / 수정 영역
           ====================================== */}
 
-      <section className="glucose-panel" ref={formSection} tabIndex={-1}>
+      <section className="glucose-panel">
         <div className="glucose-panel-heading">
           {editingId !== null ? (
             <Pencil size={20} />
@@ -988,59 +846,23 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
           혈당 기록 목록
           ====================================== */}
 
-      <section className="glucose-panel" ref={recordsSection} tabIndex={-1}>
-      <div className="glucose-list-heading">
-        <div className="glucose-panel-heading">
-          <Clock3 size={20} />
-          <h2>혈당 기록 내역</h2>
-        </div>
+      <section className="glucose-panel">
+        <div className="glucose-list-heading">
+          <div className="glucose-panel-heading">
+            <Clock3 size={20} />
+            <h2>혈당 기록 내역</h2>
+          </div>
 
-        <button
-          type="button"
-          className="glucose-refresh-button"
-          onClick={() => void loadReadings()}
-          disabled={loading || saving || deletingId !== null}
-        >
-          <RefreshCw size={16} />
-          새로고침
-        </button>
-      </div>
-
-      {/* 기간 선택 버튼은 제목 영역 바깥에 배치 */}
-      <div
-        className="glucose-record-filters"
-        role="group"
-        aria-label="혈당 기록 조회 기간"
-      >
-        {(
-          [
-            ["today", "오늘"],
-            ["3days", "3일"],
-            ["7days", "7일"],
-            ["all", "전체"],
-          ] as const
-        ).map(([value, label]) => (
           <button
-            key={value}
             type="button"
-            className={
-              recordFilter === value
-                ? "glucose-record-filter active"
-                : "glucose-record-filter"
-            }
-            aria-pressed={recordFilter === value}
-            onClick={() => setRecordFilter(value)}
+            className="glucose-refresh-button"
+            onClick={() => void loadReadings()}
+            disabled={loading || saving || deletingId !== null}
           >
-            {label}
+            <RefreshCw size={16} />
+            새로고침
           </button>
-        ))}
-      </div>
-
-      <p className="glucose-record-filter-count">
-        {recordFilterLabel[recordFilter]} 측정 기록{" "}
-        <strong>{filteredReadings.length}건</strong>
-      </p>
-
+        </div>
 
         {/* 조회 실패 안내 */}
         {loadError && (
@@ -1060,14 +882,10 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
           </div>
         ) : loadError && readings.length === 0 ? (
           <div className="glucose-empty-state">
-            <strong>
-            선택한 기간에 혈당 기록이 없습니다.
-            </strong>
-            <p>
-              다른 기간을 선택하거나 새 기록을 등록해 주세요.
-            </p>
-            </div>
-        ) : filteredReadings.length === 0 ? (
+            기록을 불러오지 못했습니다.
+            새로고침 버튼을 눌러 다시 시도해 주세요.
+          </div>
+        ) : readings.length === 0 ? (
           <div className="glucose-empty-state">
             <Droplets size={32} />
             <strong>
@@ -1079,7 +897,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
           </div>
         ) : (
           <div className="glucose-record-list">
-            {filteredReadings.map((reading) => (
+            {readings.map((reading) => (
               <article
                 key={reading.reading_id}
                 className="glucose-record-item"
