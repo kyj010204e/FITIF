@@ -67,7 +67,7 @@ function ConditionForm({ navigation, date }: { navigation: ReturnType<typeof rea
     <section className="stress-page" aria-labelledby="condition-title">
       <Link
         className="stress-back"
-        to={navigation ? "/chat" : calendarDateLink("/home", date)}
+        to={navigation ? "/chat/assistant" : calendarDateLink("/home", date)}
         state={navigation ? { conversationId: navigation.conversationId } : undefined}
       >
         {navigation ? "← 대화로 돌아가기" : "← 홈으로 돌아가기"}

@@ -1,0 +1,227 @@
+.multimodal-chat-page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.multimodal-chat-page .chat-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.multimodal-chat-page .chat-topbar h1 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin: 0;
+  color: #102a24;
+}
+
+.multimodal-chat-page .chat-nav-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.multimodal-chat-page .chat-nav-links a {
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: #eef6f3;
+  color: #0f6b56;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.multimodal-chat-page .chat-date-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  background: #f8faf9;
+  border: 1px solid #dce8e3;
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 0.9rem;
+}
+
+.multimodal-chat-page .chat-date-bar input[type="date"] {
+  border: 1px solid #cbd9d3;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-family: inherit;
+}
+
+.multimodal-chat-page .chat-quick-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.multimodal-chat-page .chat-quick-chips button {
+  border: 1px solid #cfe0d9;
+  background: #ffffff;
+  color: #164b3e;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.multimodal-chat-page .chat-quick-chips button:hover {
+  background: #eef6f3;
+}
+
+.multimodal-chat-page .chat-stream {
+  background: #ffffff;
+  border: 1px solid #e2e8e6;
+  border-radius: 16px;
+  padding: 14px;
+  min-height: 200px;
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.multimodal-chat-page .chat-bubble {
+  max-width: 85%;
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 0.93rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+.multimodal-chat-page .chat-bubble.user {
+  align-self: flex-end;
+  background: #0f766e;
+  color: #ffffff;
+  border-bottom-right-radius: 4px;
+}
+
+.multimodal-chat-page .chat-bubble.assistant {
+  align-self: flex-start;
+  background: #f1f5f4;
+  color: #1e293b;
+  border-bottom-left-radius: 4px;
+}
+
+.multimodal-chat-page .chat-confirm-card {
+  background: #f0fdf9;
+  border: 1.5px solid #0f766e;
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.multimodal-chat-page .chat-confirm-card h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  color: #0f5249;
+}
+
+.multimodal-chat-page .extract-box {
+  background: #ffffff;
+  border: 1px solid #cde4dc;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.9rem;
+}
+
+.multimodal-chat-page .chat-composer {
+  background: #ffffff;
+  border: 1px solid #d5e2dd;
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.multimodal-chat-page .chat-composer textarea {
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 10px;
+  font-family: inherit;
+  font-size: 0.95rem;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.multimodal-chat-page .chat-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.multimodal-chat-page .chat-tool-btns {
+  display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  gap: 8px;
+  align-items: center;
+}
+
+.multimodal-chat-page .btn-secondary {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.multimodal-chat-page .btn-primary {
+  border: none;
+  background: #0f766e;
+  color: #ffffff;
+  padding: 9px 16px;
+  border-radius: 10px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.multimodal-chat-page .btn-primary:disabled,
+.multimodal-chat-page .btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+
+.multimodal-chat-page .chat-record-field {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-block: 6px;
+}
+
+.multimodal-chat-page .chat-record-field input {
+  width: 7rem;
+  min-height: 36px;
+  font: inherit;
+}
+
+.multimodal-chat-page .chat-error {
+  margin: 0;
+  color: #a12b2b;
+}

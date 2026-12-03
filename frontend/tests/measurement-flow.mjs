@@ -271,6 +271,12 @@ try {
   await input("#login-password", upstreamPort ? "Synthetic!Fixture-2030" : "fixture-pass");
   await button("로그인");
   await visible("건강기록");
+  await follow("/chat");
+  await visible("FITIF 멀티모달 건강 기록 채팅");
+  await visible("캘린더 연동 기준 날짜");
+  await visible("사진/처방전 OCR");
+  await visible("전송 및 분석");
+  await follow("/home");
   if (!upstreamPort) {
     await cdp("Emulation.setTimezoneOverride", {timezoneId: "America/Los_Angeles"});
     if (todayKst.endsWith("-01")) {
@@ -286,7 +292,7 @@ try {
       document.querySelector('.home-calendar-day[aria-pressed="true"]')?.getAttribute("aria-label")
         ?.startsWith(label + ","), pastDate, selectPastDate), "Save should return to the calendar on the selected date");
     await follow(`/chat/record?date=${pastDate}`);
-    await visible("채팅으로 기록");
+    await visible("FITIF 멀티모달 건강 기록 채팅");
     await input('textarea[aria-label="기록할 내용"]', "혈압 118/72를 기록하고 싶어");
     await button("기록 분석");
     await visible("추출한 항목을 확인해 주세요.");
@@ -357,6 +363,8 @@ try {
     await follow("/records/stress");
     await visible("스트레스");
     await follow("/chat");
+    await visible("FITIF 멀티모달 건강 기록 채팅");
+    await follow("/chat/assistant");
     await input("textarea", "스트레스 기록해 주세요");
     await button("질문 보내기");
     await visible("몇 점");
@@ -381,6 +389,8 @@ try {
   }, speech);
   await cdp("Emulation.setDeviceMetricsOverride", {width: 320, height: 744, deviceScaleFactor: 1, mobile: true});
   await follow("/chat");
+  await visible("FITIF 멀티모달 건강 기록 채팅");
+  await follow("/chat/assistant");
   await visible("FITIF AI 건강 도우미");
   await evaluate(() => document.querySelector('input[type="checkbox"]').click());
   await input("textarea", "기록과 의료 근거");
@@ -397,7 +407,8 @@ try {
       getComputedStyle(question).justifySelf === "end" &&
       getComputedStyle(answer).justifySelf === "start" &&
       panel.getBoundingClientRect().bottom <= composer.getBoundingClientRect().top &&
-      panel.scrollWidth === panel.clientWidth;
+      panel.scrollWidth === panel.clientWidth &&
+      composer.getBoundingClientRect().right <= document.querySelector(".app-shell").getBoundingClientRect().right;
   }));
   await button("답변 읽어 주기");
   await wait(() => evaluate(() => window.syntheticRead === "합성 답변"), "TTS did not read the mock answer");

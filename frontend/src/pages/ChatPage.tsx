@@ -282,7 +282,7 @@ export default function ChatPage() {
           </button>
         </div>
         <nav className="voice-chat__records" aria-label="건강기록">
-          <Link to="/chat/record">채팅으로 기록</Link>
+          <Link to="/chat">채팅으로 기록</Link>
           <Link to="/records">내 건강기록</Link>
         </nav>
       </form>
