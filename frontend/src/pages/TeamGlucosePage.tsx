@@ -7,7 +7,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { Link, useLocation } from "react-router";
+import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import {
   ArrowLeft,
   Droplets,
@@ -21,6 +21,9 @@ import {
 
 import { useAuth } from "../auth/AuthProvider";
 import { clearSavedDraft, readChatNavigation, type GlucosePeriod } from "../chat/healthActions";
+import {
+  calendarDateLink, formatCalendarDate, getCalendarDayRange, readCalendarDate, toKoreaDateTime,
+} from "../health/calendarDate";
 import "./TeamGlucosePage.css";
 
 // ==============================================
@@ -95,7 +98,7 @@ function toLocalDateTime(value: string): string {
 }
 
 // 날짜 표시
-function formatDateTime(value: string): string {
+function formatDateTime(value: string, timeZone?: string): string {
   const date = new Date(value);
 
   if (Number.isNaN(date.getTime())) {
@@ -109,6 +112,7 @@ function formatDateTime(value: string): string {
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
+    timeZone,
   }).format(date);
 }
 
@@ -192,21 +196,35 @@ function parseReadings(data: unknown): GlucoseReading[] {
 
 export default function GlucosePage() {
   const { member } = useAuth();
-  const { key, state } = useLocation();
-  return <GlucoseScreen key={key} navigation={readChatNavigation(state, "glucose", member?.member_id)} />;
+  const { key, search, state } = useLocation();
+  const calendarDate = readCalendarDate(search);
+  if (calendarDate === null) return <Navigate to="/home" replace />;
+  return <GlucoseScreen key={key} navigation={readChatNavigation(state, "glucose", member?.member_id)}
+    calendarDate={calendarDate} />;
 }
 
-function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatNavigation> }) {
+function GlucoseScreen({ navigation, calendarDate }: {
+  navigation: ReturnType<typeof readChatNavigation>;
+  calendarDate?: string;
+}) {
   const { token, member } = useAuth();
+  const navigate = useNavigate();
 
   // 입력 폼
   const action = navigation?.action;
   const formSection = useRef<HTMLElement>(null);
   const recordsSection = useRef<HTMLElement>(null);
+  const pendingSave = useRef<AbortController | null>(null);
+  useEffect(() => () => pendingSave.current?.abort(), []);
   const [glucose, setGlucose] = useState(
     action?.operation === "record" && action.value !== undefined ? String(action.value) : "",
   );
-  const [measuredAt, setMeasuredAt] = useState(getLocalDateTime);
+  function defaultMeasuredAt() {
+    return calendarDate ? calendarDate + toKoreaDateTime().slice(10) : getLocalDateTime();
+  }
+
+  const [measuredAt, setMeasuredAt] = useState(defaultMeasuredAt);
+  const calendarLabel = calendarDate && formatCalendarDate(calendarDate);
 
   const [measurementContext, setMeasurementContext] =
     useState<MeasurementContext>("unknown");
@@ -225,11 +243,11 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
   );
 
   useEffect(() => {
-    if (!action) return;
-    const section = action.operation === "view" ? recordsSection : formSection;
+    if (!action && !calendarDate) return;
+    const section = action?.operation === "view" ? recordsSection : formSection;
     section.current?.scrollIntoView({ block: "start" });
     section.current?.focus({ preventScroll: true });
-  }, [action]);
+  }, [action, calendarDate]);
 
     // 현재 수정할 기록 ID
     const [editingId, setEditingId] = useState<number | null>(null);
@@ -263,7 +281,13 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
 
     try {
       // 조회 함수는 반드시 GET 요청만 보낸다.
-      const response = await fetch("/api/glucose/readings", {
+      const range = calendarDate && getCalendarDayRange(calendarDate);
+      const query = range ? "?" + new URLSearchParams({
+        start_at: new Date(range.start).toISOString(),
+        end_at: new Date(Math.min(range.end, Date.now() + 1)).toISOString(),
+        limit: "500",
+      }) : "";
+      const response = await fetch("/api/glucose/readings" + query, {
         method: "GET",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -304,7 +328,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, calendarDate]);
 
   const loadCgmReadings = useCallback(
     async (start: number, end: number, signal: AbortSignal) => {
@@ -356,7 +380,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
   function resetForm() {
     setEditingId(null);
     setGlucose("");
-    setMeasuredAt(getLocalDateTime());
+    setMeasuredAt(defaultMeasuredAt());
     setMeasurementContext("unknown");
     setMeasurementMethod("fingerstick");
     setNote("");
@@ -369,7 +393,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
   function handleEdit(reading: GlucoseReading) {
     setEditingId(reading.reading_id);
     setGlucose(String(reading.glucose_mg_dl));
-    setMeasuredAt(toLocalDateTime(reading.measured_at));
+    setMeasuredAt(calendarDate ? toKoreaDateTime(Date.parse(reading.measured_at)) : toLocalDateTime(reading.measured_at));
 
     setMeasurementContext(
       reading.measurement_context ?? "unknown",
@@ -404,7 +428,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!token || saving || deletingId !== null) {
+    if (!token || pendingSave.current || saving || deletingId !== null) {
       return;
     }
 
@@ -428,7 +452,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
     }
 
     // 측정 시각 검증
-    const date = new Date(measuredAt);
+    const date = new Date(calendarDate ? measuredAt + "+09:00" : measuredAt);
 
     if (
       !measuredAt ||
@@ -438,6 +462,11 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
       setFormError(
         "현재 또는 과거의 올바른 측정 시각을 입력해 주세요.",
       );
+      return;
+    }
+
+    if (calendarDate && editingId === null && measuredAt.slice(0, 10) !== calendarDate) {
+      setFormError(`${calendarLabel}의 측정 시각을 입력해 주세요.`);
       return;
     }
 
@@ -471,6 +500,8 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
           input_method: "manual",
         };
 
+    const controller = new AbortController();
+    pendingSave.current = controller;
     setSaving(true);
 
     try {
@@ -481,6 +512,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(requestBody),
+        signal: controller.signal,
       });
 
       if (!response.ok) {
@@ -494,8 +526,14 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
         );
       }
 
+      if (controller.signal.aborted) return;
+
       // 성공한 경우에만 입력 폼과 채팅의 초안을 정리한다.
       if (!isEditing && navigation && member) clearSavedDraft(member.member_id, navigation);
+      if (calendarDate) {
+        void navigate(calendarDateLink("/home", calendarDate), { replace: true });
+        return;
+      }
       resetForm();
 
       // DB에서 최신 기록을 다시 가져온다.
@@ -515,13 +553,16 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
         );
       }
     } catch (err) {
-      setFormError(
-        err instanceof Error
-          ? err.message
-          : "혈당 기록 처리 중 오류가 발생했습니다.",
-      );
+      if (!controller.signal.aborted) {
+        setFormError(
+          err instanceof Error
+            ? err.message
+            : "혈당 기록 처리 중 오류가 발생했습니다.",
+        );
+      }
     } finally {
-      setSaving(false);
+      pendingSave.current = null;
+      if (!controller.signal.aborted) setSaving(false);
     }
   }
 
@@ -671,6 +712,13 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
   // ============================================
 
   const filteredReadings = useMemo(() => {
+    if (calendarDate) {
+      const range = getCalendarDayRange(calendarDate);
+      return readings.filter(({ measured_at }) => {
+        const time = Date.parse(measured_at);
+        return time >= range.start && time < range.end;
+      });
+    }
     if (recordFilter === "all") {
       return readings;
     }
@@ -706,7 +754,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
         timestamp <= nowTime
       );
     });
-  }, [readings, recordFilter]);
+  }, [readings, recordFilter, calendarDate]);
 
   const recordFilterLabel: Record<GlucosePeriod, string> = {
     today: "오늘",
@@ -722,7 +770,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
     <main className="glucose-page">
       {/* 상단 제목 */}
       <div className="glucose-page-header">
-        <Link to={navigation ? "/chat" : "/home"}
+        <Link to={navigation ? "/chat" : calendarDateLink("/home", calendarDate)}
           state={navigation ? { conversationId: navigation.conversationId } : undefined}
           className="glucose-back-link">
           <ArrowLeft size={18} />
@@ -842,7 +890,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
           {/* 측정 시각 */}
           <div className="glucose-field">
             <label htmlFor="glucose-datetime">
-              측정 시각{" "}
+              측정 시각{calendarDate ? " (한국시간)" : ""}{" "}
               <span className="glucose-required">*</span>
             </label>
 
@@ -850,7 +898,12 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
               id="glucose-datetime"
               type="datetime-local"
               value={measuredAt}
-              max={getLocalDateTime()}
+              min={calendarDate && editingId === null ? `${calendarDate}T00:00` : undefined}
+              max={calendarDate
+                ? editingId === null && calendarDate < toKoreaDateTime().slice(0, 10)
+                  ? `${calendarDate}T23:59`
+                  : toKoreaDateTime()
+                : getLocalDateTime()}
               onChange={(event) =>
                 setMeasuredAt(event.target.value)
               }
@@ -1008,7 +1061,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
       </div>
 
       {/* 기간 선택 버튼은 제목 영역 바깥에 배치 */}
-      <div
+      {!calendarDate && <div
         className="glucose-record-filters"
         role="group"
         aria-label="혈당 기록 조회 기간"
@@ -1035,10 +1088,10 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
             {label}
           </button>
         ))}
-      </div>
+      </div>}
 
       <p className="glucose-record-filter-count">
-        {recordFilterLabel[recordFilter]} 측정 기록{" "}
+        {calendarLabel ?? recordFilterLabel[recordFilter]} 측정 기록{" "}
         <strong>{filteredReadings.length}건</strong>
       </p>
 
@@ -1102,7 +1155,7 @@ function GlucoseScreen({ navigation }: { navigation: ReturnType<typeof readChatN
 
                   {/* 측정 시각 / 방법 */}
                   <span className="glucose-record-date">
-                    {formatDateTime(reading.measured_at)}
+                    {formatDateTime(reading.measured_at, calendarDate ? "Asia/Seoul" : undefined)}
                     {" · "}
                     {methodLabels[
                       reading.measurement_method ??

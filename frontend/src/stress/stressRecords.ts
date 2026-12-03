@@ -23,8 +23,9 @@ export async function getStressRecords(token: string, start: number, end: number
   return await response.json() as StressRecord[];
 }
 
-export async function saveStressScore(token: string, score: StressOption["score"], signal: AbortSignal) {
-  const response = await fetch("/api/stress/today", {
+export async function saveStressScore(token: string, score: StressOption["score"], signal: AbortSignal, date?: string) {
+  const path = date ? `/api/stress/readings/${date}` : "/api/stress/today";
+  const response = await fetch(path, {
     method: "PUT",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ score }),

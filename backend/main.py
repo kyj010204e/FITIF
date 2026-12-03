@@ -37,6 +37,7 @@ from .routers.stress import router as stress_router
 from .routers.document_ocr import router as document_ocr_router
 from .routers.document_review import router as document_review_router
 from .routers.kidney_cdss import router as kidney_router
+from .routers.chat_multimodal import router as chat_multimodal_router
 from ocr_loader.ocr_router import router as ocr_router
 
 
@@ -55,6 +56,8 @@ audit_operations = {
     ("POST", "/api/auth/login"): "auth.login",
     ("POST", "/api/auth/refresh"): "auth.refresh",
     ("POST", "/api/chat"): "chat.reply",
+    ("POST", "/api/chat/multimodal/parse"): "chat.multimodal.parse",
+    ("POST", "/api/chat/multimodal/prepare"): "chat.multimodal.prepare",
     ("PUT", "/api/stress/today"): "stress.save",
     ("PUT", "/api/condition/today"): "condition.save",
     ("GET", "/api/cgm/readings"): "glucose.readings",
@@ -107,6 +110,7 @@ app.include_router(stress_router)
 app.include_router(document_ocr_router)
 app.include_router(document_review_router)
 app.include_router(kidney_router)
+app.include_router(chat_multimodal_router)
 
 
 # ==============================================

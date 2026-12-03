@@ -1,22 +1,27 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation } from "react-router";
+import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthProvider";
 import { clearSavedDraft, readChatNavigation } from "../chat/healthActions";
 import { conditionOptions, loadConditionSummary, saveConditionScore, type ConditionScore } from "../condition/conditionRecords";
 import { useHealthSummary } from "../health/useHealthSummary";
 import { getSummaryPeriod } from "./homeSummaryPeriod";
+import { calendarDateLink, formatCalendarDate, getCalendarDayRange, readCalendarDate } from "../health/calendarDate";
 import "./StressPage.css";
 
 export default function ConditionPage() {
   const { member } = useAuth();
   const location = useLocation();
+  const date = readCalendarDate(location.search);
   const navigation = readChatNavigation(location.state, "condition", member?.member_id);
-  return <ConditionForm key={`${member?.member_id}:${location.key}`} navigation={navigation} />;
+  if (date === null) return <Navigate to="/home" replace />;
+  return <ConditionForm key={`${member?.member_id}:${location.key}`} navigation={navigation} date={date} />;
 }
 
-function ConditionForm({ navigation }: { navigation: ReturnType<typeof readChatNavigation> }) {
+function ConditionForm({ navigation, date }: { navigation: ReturnType<typeof readChatNavigation>; date?: string }) {
   const { member, token } = useAuth();
-  const [period] = useState(() => getSummaryPeriod(1));
+  const navigate = useNavigate();
+  const dayLabel = date ? formatCalendarDate(date) : "오늘";
+  const [period] = useState(() => date ? getCalendarDayRange(date) : getSummaryPeriod(1));
   const { result, retry } = useHealthSummary(period, loadConditionSummary);
   const [selection, setSelection] = useState<ConditionScore | undefined>(() => {
     const action = navigation?.action;
@@ -42,12 +47,15 @@ function ConditionForm({ navigation }: { navigation: ReturnType<typeof readChatN
     activeSave.current = controller;
     setStatus("saving");
     try {
-      await saveConditionScore(token, selection, controller.signal);
-      if (!controller.signal.aborted) {
-        if (member && navigation) clearSavedDraft(member.member_id, navigation);
-        setSavedScore(selection);
-        setStatus("saved");
+      await saveConditionScore(token, selection, controller.signal, date);
+      if (controller.signal.aborted) return;
+      if (member && navigation) clearSavedDraft(member.member_id, navigation);
+      if (date) {
+        void navigate(calendarDateLink("/home", date), { replace: true });
+        return;
       }
+      setSavedScore(selection);
+      setStatus("saved");
     } catch {
       if (!controller.signal.aborted) setStatus("error");
     } finally {
@@ -59,23 +67,23 @@ function ConditionForm({ navigation }: { navigation: ReturnType<typeof readChatN
     <section className="stress-page" aria-labelledby="condition-title">
       <Link
         className="stress-back"
-        to={navigation ? "/chat" : "/home"}
+        to={navigation ? "/chat" : calendarDateLink("/home", date)}
         state={navigation ? { conversationId: navigation.conversationId } : undefined}
       >
         {navigation ? "← 대화로 돌아가기" : "← 홈으로 돌아가기"}
       </Link>
       <h1 id="condition-title">컨디션 기록</h1>
       <div className="stress-card">
-        <h2>오늘 컨디션은 어땠어요?</h2>
-        <p>오늘 몸 상태에 가까운 항목을 골라 주세요.</p>
-        {result.status === "loading" && savedScore === undefined && <p role="status">오늘 기록을 불러오고 있어요.</p>}
+        <h2 id="condition-day">{dayLabel} 컨디션은 어땠어요?</h2>
+        <p>그날 몸 상태에 가까운 항목을 골라 주세요.</p>
+        {result.status === "loading" && savedScore === undefined && <p role="status">{dayLabel} 기록을 불러오고 있어요.</p>}
         {result.status === "error" && savedScore === undefined && (
           <>
-            <p role="alert">오늘 기록을 불러오지 못했어요.</p>
+            <p role="alert">{dayLabel} 기록을 불러오지 못했어요.</p>
             <button type="button" onClick={retry}>다시 조회</button>
           </>
         )}
-        <div className="stress-options" role="group" aria-label="오늘 컨디션">
+        <div className="stress-options" role="group" aria-labelledby="condition-day">
           {conditionOptions.map((option) => (
             <button
               key={option.score}
@@ -108,7 +116,7 @@ function ConditionForm({ navigation }: { navigation: ReturnType<typeof readChatN
         >
           {status === "saving" ? "저장 중…" : "저장"}
         </button>
-        {status === "saved" && <p role="status">오늘 컨디션을 저장했어요.</p>}
+        {status === "saved" && <p role="status">{dayLabel} 컨디션을 저장했어요.</p>}
         {status === "error" && <p role="alert">저장하지 못했어요. 다시 시도해 주세요.</p>}
       </div>
     </section>

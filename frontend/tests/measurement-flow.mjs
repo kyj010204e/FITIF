@@ -18,6 +18,12 @@ const empty = {count: 0, missing: 0, average: null, min: null, max: null, latest
 const summary = {series: {blood_pressure: {unit: "mmHg", status: "missing",
   windows: {"7": {count: 0, fields: {systolic_mm_hg: empty}}, "30": {count: 0, fields: {systolic_mm_hg: empty}}}}}};
 const rows = [];
+const checkins = {stress: [], condition: []};
+let failNextStressSave = true;
+const glucose = [];
+const extractedPressure = [];
+const todayKst = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+const pastDate = new Date(Date.parse(todayKst) - 86_400_000).toISOString().slice(0, 10);
 const calls = [];
 let committed = false;
 let reviewSaved = false;
@@ -96,6 +102,37 @@ const server = createServer(async (req, res) => {
       return json(200, {encounter_id: 7, visit_date: "2025-01-02", diagnoses: [{code: "J101", name: "합성 진단"}],
         prescriptions: [], blood_pressure: [], labs: []});
     }
+    const checkin = pathname.match(/^\/api\/(stress|condition)\/readings(?:\/(\d{4}-\d{2}-\d{2}))?$/);
+    if (checkin) {
+      const [, metric, day] = checkin;
+      if (req.method === "PUT") {
+        assert.equal(day, pastDate);
+        assert.deepEqual(data, {score: 3});
+        if (metric === "stress" && failNextStressSave) {
+          failNextStressSave = false;
+          return json(503, {});
+        }
+        const row = {recorded_on: day, score: data.score};
+        checkins[metric].push(row);
+        return json(200, row);
+      }
+      const {searchParams} = new URL(req.url, "http://127.0.0.1");
+      return json(200, checkins[metric].filter(({recorded_on}) =>
+        recorded_on >= searchParams.get("start") && recorded_on <= searchParams.get("end")));
+    }
+    if (pathname === "/api/glucose/readings") {
+      if (req.method === "POST") {
+        assert.equal(data.measured_at, new Date(pastDate + "T07:30+09:00").toISOString());
+        glucose.push({reading_id: 3, ...data});
+        return json(201, {});
+      }
+      const {searchParams} = new URL(req.url, "http://127.0.0.1");
+      const start = searchParams.get("start_at");
+      const end = searchParams.get("end_at");
+      return json(200, {readings: glucose.filter(({measured_at}) =>
+        (!start || measured_at >= start) && (!end || measured_at < end))});
+    }
+    if (pathname === "/api/cgm/readings") return json(200, {readings: []});
     if (pathname === "/api/patient/measurements/summary") return json(200, summary);
     if (pathname === "/api/chat") {
       assert.equal(data.use_health_tools, true);
@@ -108,6 +145,26 @@ const server = createServer(async (req, res) => {
         tool_results: [{status: "confirmation_required", token: "synthetic-confirmation", proposal,
           expires_at: new Date(Date.now() + (question === "만료 제안" ? -1000 : 120000)).toISOString()}]});
     }
+    if (pathname === "/api/chat/multimodal/parse") {
+      assert.equal(data.target_date, pastDate);
+      return json(200, {intent: data.pending_draft ? "commit_pending" : "extract", extracted: {
+        diet: null, medications: [], glucose_mg_dl: null, bp_systolic: 118, bp_diastolic: 72,
+      }});
+    }
+    if (pathname === "/api/chat/multimodal/prepare") {
+      assert.equal(data.record_date, pastDate);
+      assert.equal(data.measured_at, pastDate + "T08:20:00+09:00");
+      assert.equal(data.bp_systolic, 118);
+      assert.equal(data.bp_diastolic, 72);
+      return json(200, {proposals: [{token: "calendar-pressure", proposal: {
+        name: "record_blood_pressure", arguments: {systolic: 118, diastolic: 72, measured_at: data.measured_at},
+      }}]});
+    }
+    if (pathname === "/api/chat/measurements/confirm" && data.token === "calendar-pressure") {
+      assert.equal(data.confirmed, true);
+      extractedPressure.push({measured_at: data.proposal.arguments.measured_at, systolic_mm_hg: 118, diastolic_mm_hg: 72});
+      return json(200, {reading_id: 4, replayed: false});
+    }
     if (pathname === "/api/chat/measurements/confirm") {
       assert.deepEqual(data, {confirmed: true, token: "synthetic-confirmation", proposal});
       if (committed) return json(200, {reading_id: 1, replayed: true});
@@ -117,7 +174,13 @@ const server = createServer(async (req, res) => {
       return json(503, {}); // The write committed but its original response was lost.
     }
     if (pathname.startsWith("/api/blood-pressure/readings")) {
-      if (req.method === "GET") return json(200, {readings: rows});
+      if (req.method === "GET") {
+        const {searchParams} = new URL(req.url, "http://127.0.0.1");
+        const start = searchParams.get("start_at");
+        const end = searchParams.get("end_at");
+        return json(200, {readings: start && end ? [...rows, ...extractedPressure].filter(({measured_at}) =>
+          Date.parse(measured_at) >= Date.parse(start) && Date.parse(measured_at) < Date.parse(end)) : rows});
+      }
       if (req.method === "POST") {
         assert.equal(data.systolic_mm_hg, 123);
         assert.match(data.measured_at, /Z$/);
@@ -189,7 +252,7 @@ try {
   }
   const visible = text => wait(() => evaluate(t => document.body?.innerText.includes(t) ?? false, text), "Missing text: " + text);
   const button = label => evaluate(t => {
-    const found = Array.from(document.querySelectorAll("button")).find(x => x.textContent.trim() === t);
+    const found = Array.from(document.querySelectorAll("button")).find(x => x.textContent.trim() === t || x.getAttribute("aria-label") === t);
     if (!found || found.disabled) throw new Error("Unavailable button: " + t);
     found.click();
   }, label);
@@ -209,6 +272,58 @@ try {
   await button("로그인");
   await visible("건강기록");
   if (!upstreamPort) {
+    await cdp("Emulation.setTimezoneOverride", {timezoneId: "America/Los_Angeles"});
+    if (todayKst.endsWith("-01")) {
+      await evaluate(() => document.querySelector('button[aria-label="이전 달"]').click());
+    }
+    const selectPastDate = new Intl.DateTimeFormat("ko-KR", {
+      year: "numeric", month: "long", day: "numeric", weekday: "long", timeZone: "UTC",
+    }).format(Date.parse(pastDate));
+    await evaluate(label => Array.from(document.querySelectorAll(".home-calendar-day"))
+      .find(day => day.getAttribute("aria-label").startsWith(label + ",")).click(), selectPastDate);
+    const waitForCalendar = () => wait(() => evaluate((date, label) =>
+      location.pathname === "/home" && new URLSearchParams(location.search).get("date") === date &&
+      document.querySelector('.home-calendar-day[aria-pressed="true"]')?.getAttribute("aria-label")
+        ?.startsWith(label + ","), pastDate, selectPastDate), "Save should return to the calendar on the selected date");
+    await follow(`/chat/record?date=${pastDate}`);
+    await visible("채팅으로 기록");
+    await input('textarea[aria-label="기록할 내용"]', "혈압 118/72를 기록하고 싶어");
+    await button("기록 분석");
+    await visible("추출한 항목을 확인해 주세요.");
+    await input('textarea[aria-label="기록할 내용"]', "저장해줘");
+    await button("기록 분석");
+    await visible("아래에서 날짜·시각과 측정값을 확인한 뒤 저장해 주세요.");
+    assert.equal(extractedPressure.length, 0);
+    await input('input[type="time"]', "08:20");
+    await button("측정값 확인 후 저장");
+    await waitForCalendar();
+    await wait(() => evaluate(() => document.querySelector('.home-calendar-day[aria-pressed="true"]')?.dataset.recordState === "present"),
+      "Pressure saved through chat should mark the selected date");
+    assert.equal(extractedPressure.length, 1);
+    await visible("118 / 72 mmHg");
+    for (const metric of ["stress", "condition"]) {
+      await follow(`/records/${metric}?date=${pastDate}`);
+      await wait(() => evaluate(() => document.querySelectorAll(".stress-options button").length === 5), "Check-in choices");
+      await evaluate(() => document.querySelectorAll(".stress-options button")[2].click());
+      await button("저장");
+      if (metric === "stress") {
+        await visible("저장하지 못했어요.");
+        assert.equal(await evaluate(() => location.pathname), "/records/stress");
+        assert.equal(await evaluate(() => document.querySelector('.stress-options button[aria-pressed="true"] strong').textContent), "3");
+        await button("저장");
+      }
+      await waitForCalendar();
+      await wait(() => evaluate(() => document.querySelector('.home-calendar-day[aria-pressed="true"]')?.dataset.recordState === "present"),
+        "The selected date should be marked after saving a check-in");
+    }
+    await follow(`/records/glucose?date=${pastDate}`);
+    await wait(() => evaluate(day => document.querySelector("#glucose-datetime")?.value.startsWith(day + "T"), pastDate),
+      "The glucose form should use the calendar date");
+    await input("#glucose-datetime", pastDate + "T07:30");
+    await input("#glucose-value", "107");
+    await button("혈당 기록 저장");
+    await waitForCalendar();
+    assert.equal(glucose.length, 1);
     await follow("/records");
     await follow("/records/documents");
     await visible("의료문서 등록");
@@ -264,6 +379,7 @@ try {
     });
     window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
   }, speech);
+  await cdp("Emulation.setDeviceMetricsOverride", {width: 320, height: 744, deviceScaleFactor: 1, mobile: true});
   await follow("/chat");
   await visible("FITIF AI 건강 도우미");
   await evaluate(() => document.querySelector('input[type="checkbox"]').click());
@@ -271,24 +387,39 @@ try {
   await button("질문 보내기");
   await visible("의료 근거 출처");
   await visible("내 측정 기록");
+  assert(await evaluate(() => {
+    const question = document.querySelector(".voice-chat__message--user");
+    const answer = document.querySelector(".voice-chat__message--assistant");
+    const composer = document.querySelector(".voice-chat__composer");
+    const panel = document.querySelector(".voice-chat__messages");
+    return question.textContent === "기록과 의료 근거" &&
+      answer.innerText.includes("합성 답변") &&
+      getComputedStyle(question).justifySelf === "end" &&
+      getComputedStyle(answer).justifySelf === "start" &&
+      panel.getBoundingClientRect().bottom <= composer.getBoundingClientRect().top &&
+      panel.scrollWidth === panel.clientWidth;
+  }));
   await button("답변 읽어 주기");
   await wait(() => evaluate(() => window.syntheticRead === "합성 답변"), "TTS did not read the mock answer");
 
+  let proposalRequests = 0;
   async function voiceProposal() {
     await button("음성 입력 시작");
     await visible("음성 인식 문장 확인");
     assert.equal(await evaluate(() => document.querySelector("textarea").value), speech);
-    assert(await evaluate(() => [...document.querySelectorAll("button")].find(b => b.textContent === "질문 보내기").disabled));
+    assert(await evaluate(() => [...document.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === "질문 보내기").disabled));
     await button("음성 인식 문장 확인");
     await button("질문 보내기");
     await visible("측정 기록 저장 확인");
+    proposalRequests++;
+    assert.equal(await evaluate(() => document.querySelectorAll(".voice-chat__message--assistant").length), 1 + proposalRequests);
     assert.equal(await evaluate(() => document.activeElement?.id), "care-confirm-title");
     await visible("126 / 79 mmHg");
     await visible(proposal.arguments.measured_at);
   }
   await voiceProposal();
   await button("제안 취소");
-  assert(!calls.some(call => call.path.endsWith("/confirm")));
+  assert(!calls.some(call => call.path.endsWith("/confirm") && call.data?.token !== "calendar-pressure"));
   await voiceProposal();
   await button("이 값으로 저장 확인");
   await visible("서버에 연결하거나 요청을 처리할 수 없습니다.");
@@ -300,6 +431,10 @@ try {
   await visible("저장 확인 시간이 만료");
   assert(await evaluate(() => [...document.querySelectorAll("button")].find(b => b.textContent === "이 값으로 저장 확인").disabled));
   await button("제안 취소");
+  await button("새 대화");
+  await visible("궁금한 점을 입력하거나");
+  assert.equal(await evaluate(() => document.querySelectorAll(".voice-chat__message").length), 0);
+  assert.equal(await evaluate(() => document.querySelector(".voice-chat__tools input").checked), false);
   await follow("/records");
   await visible("기간별 측정 통계");
   await button("30일");

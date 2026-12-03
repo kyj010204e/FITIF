@@ -28,8 +28,9 @@ export async function loadConditionSummary(token: string, period: Pick<SummaryPe
   return await response.json() as ConditionRecord[];
 }
 
-export async function saveConditionScore(token: string, score: ConditionScore, signal: AbortSignal) {
-  const response = await fetch("/api/condition/today", {
+export async function saveConditionScore(token: string, score: ConditionScore, signal: AbortSignal, date?: string) {
+  const path = date ? `/api/condition/readings/${date}` : "/api/condition/today";
+  const response = await fetch(path, {
     method: "PUT",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ score }),

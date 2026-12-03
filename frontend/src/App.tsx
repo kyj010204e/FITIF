@@ -27,6 +27,7 @@ import DocumentReviewHistoryPage from "./pages/DocumentReviewHistoryPage";
 import StressPage from "./pages/StressPage";
 import ConditionPage from "./pages/ConditionPage";
 import ChatPage from "./pages/ChatPage";
+import MultimodalChatPage from "./pages/MultimodalChatPage";
 import ProfilePage from "./pages/ProfilePage";
 
 
@@ -90,6 +91,7 @@ function AppRoutes() {
           <Route path="/records/documents/history/:encounterId?" element={<DocumentReviewHistoryPage />} />
           <Route path="/records/wearables" element={<WearableRegistrationPage />} />
           <Route path="/chat" element={<ChatPage />} />
+          <Route path="/chat/record" element={<MultimodalChatPage />} />
           <Route path="/profile" element={<ProfilePage />} />
         </Route>
       </Route>
