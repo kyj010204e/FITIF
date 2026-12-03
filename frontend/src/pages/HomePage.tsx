@@ -1,9 +1,10 @@
-import { ChevronLeft, ChevronRight, Info, Mic, Send } from "lucide-react";
+import { Activity, ChevronLeft, ChevronRight, Info, Mic, Send } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 
 import { useAuth } from "../auth/AuthProvider";
-import { loadCalendarRecordDays } from "../health/calendarRecordDays";
+import { calendarDateLink, getCalendarDayRange, readCalendarDate } from "../health/calendarDate";
+import { loadCalendarRecordDays, loadPressurePoints } from "../health/calendarRecordDays";
 import HealthSummaryStatus from "../health/HealthSummaryStatus";
 import { useHealthSummary } from "../health/useHealthSummary";
 import { getStressDate } from "../stress/stressRecords";
@@ -49,29 +50,55 @@ function movePeriod(selected: number, view: CalendarView, direction: -1 | 1) {
   return Date.UTC(year, month, Math.min(date.getUTCDate(), lastDay));
 }
 
+async function loadDailyPressure(token: string, period: SummaryPeriod | undefined, signal: AbortSignal) {
+  if (!period) return undefined;
+  const points = await loadPressurePoints(token, period.start, period.end, signal);
+  return points.reduce<(typeof points)[number] | undefined>((latest, point) =>
+    !latest || point.timestamp > latest.timestamp ? point : latest, undefined);
+}
+
+function PressurePreview({ period }: { period: SummaryPeriod }) {
+  const { result, retry } = useHealthSummary(period, loadDailyPressure);
+  if (result.status === "loading") return <HealthSummaryStatus status="loading" />;
+  if (result.status === "error") return <HealthSummaryStatus status="error" retry={retry} label="혈압" />;
+  if (!result.data) return <HealthSummaryStatus status="empty" />;
+  return <span>{result.data.systolic} / {result.data.diastolic} mmHg</span>;
+}
+
 function DateRecords({ selected, today }: { selected: number; today: number }) {
+  const date = new Date(selected).toISOString().slice(0, 10);
   const period = useMemo((): SummaryPeriod => {
     if (selected === today) return getSummaryPeriod(1);
-    const start = selected - KOREA_OFFSET;
-    return { days: 1, start, end: start + DAY };
-  }, [selected, today]);
+    return { days: 1, ...getCalendarDayRange(date) };
+  }, [date, selected, today]);
 
   return (
     <section className="home-date-records" aria-labelledby="home-date-title">
       <h2 id="home-date-title" aria-live="polite">{shortDate.format(selected)} 건강기록</h2>
       {selected > today ? <p className="home-card-status">아직 기록할 수 없는 날짜예요.</p> : (
-        <ul className="home-record-list">
-          {homeHealthCards.map(({ id, title, icon: Icon, href, Preview }) => (
-            <li key={id}>
-              <Link to={href} className="home-record-link">
-                <span className="home-card-icon"><Icon size={17} aria-hidden="true" /></span>
-                <span>{title}</span>
+        <>
+          <ul className="home-record-list">
+            {homeHealthCards.map(({ id, title, icon: Icon, href, Preview }) => (
+              <li key={id}>
+                <Link to={calendarDateLink(href, date)} className="home-record-link">
+                  <span className="home-card-icon"><Icon size={17} aria-hidden="true" /></span>
+                  <span>{title}</span>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </Link>
+                <div className="home-record-value"><Preview period={period} /></div>
+              </li>
+            ))}
+            <li>
+              <Link to={calendarDateLink("/chat/record", date)} className="home-record-link">
+                <span className="home-card-icon"><Activity size={17} aria-hidden="true" /></span>
+                <span>혈압</span>
                 <ChevronRight size={15} aria-hidden="true" />
               </Link>
-              <div className="home-record-value"><Preview period={period} /></div>
+              <div className="home-record-value"><PressurePreview period={period} /></div>
             </li>
-          ))}
-        </ul>
+          </ul>
+          <Link className="home-record-link" to={calendarDateLink("/chat/record", date)}>채팅으로 기록</Link>
+        </>
       )}
     </section>
   );
@@ -82,7 +109,11 @@ export default function HomePage() {
   const displayName = member?.name?.trim() || member?.login_id || "회원";
   // 날짜는 한국 기준으로 선택하고, 달력 계산은 브라우저 시간대에 영향을 받지 않게 한다.
   const today = Date.parse(getStressDate());
-  const [selected, setSelected] = useState(today);
+  const { search } = useLocation();
+  const [selected, setSelected] = useState(() => {
+    const date = readCalendarDate(search);
+    return date ? Date.parse(date) : today;
+  });
   const [view, setView] = useState<CalendarView>("month");
   const days = calendarDays(selected, view);
   const first = days[0];

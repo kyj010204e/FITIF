@@ -1,5 +1,5 @@
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import logging
 
 import psycopg2
@@ -25,13 +25,24 @@ def record_from_row(row):
 
 @router.put("/today")
 def save_today(data: ConditionScore, member: dict = Depends(get_current_member)):
+    return _save_score(data, member, datetime.now(timezone(timedelta(hours=9))).date())
+
+
+@router.put("/readings/{recorded_on}")
+def save_reading(recorded_on: date, data: ConditionScore, member: dict = Depends(get_current_member)):
+    if recorded_on > datetime.now(timezone(timedelta(hours=9))).date():
+        raise HTTPException(422, "미래 날짜에는 기록할 수 없어요.")
+    return _save_score(data, member, recorded_on)
+
+
+def _save_score(data: ConditionScore, member: dict, recorded_on: date):
     # 회원 번호는 인증 결과에서만 가져온다. 한국시간 하루에 한 건을 기록한다.
     try:
         with closing(get_write_connection()) as conn, conn, conn.cursor() as cursor:
             cursor.execute(
                 """
                 INSERT INTO public.condition_checkin (member_id, recorded_on, score)
-                VALUES (%s, (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date, %s)
+                VALUES (%s, %s, %s)
                 ON CONFLICT (member_id, recorded_on) DO UPDATE
                     SET score = EXCLUDED.score,
                         recorded_at = CASE
@@ -41,7 +52,7 @@ def save_today(data: ConditionScore, member: dict = Depends(get_current_member))
                         END
                 RETURNING recorded_on, score, recorded_at
                 """,
-                (member["member_id"], data.score),
+                (member["member_id"], recorded_on, data.score),
             )
             record = record_from_row(cursor.fetchone())
     except (psycopg2.Error, RuntimeError):

@@ -34,9 +34,10 @@ function parsePoints(data: unknown) {
   return { points, count: rows.length };
 }
 
-type FetchPoints = (path: string) => Promise<ReturnType<typeof parsePoints>>;
-
-async function fetchPeriodPoints(fetchPoints: FetchPoints, path: string, start: number, end: number): Promise<GlucosePoint[]> {
+export async function fetchPeriodPoints<Point extends { timestamp: number }>(
+  fetchPoints: (path: string) => Promise<{ points: Point[]; count: number }>,
+  path: string, start: number, end: number,
+): Promise<Point[]> {
   const params = new URLSearchParams({
     start_at: new Date(start).toISOString(),
     end_at: new Date(end).toISOString(),
@@ -50,7 +51,7 @@ async function fetchPeriodPoints(fetchPoints: FetchPoints, path: string, start: 
   // API 응답이 조회 한도까지 차면 해당 구간을 나눠 기간 평균 누락을 막는다.
   const middle = start + Math.floor((end - start) / 2);
   if (middle === start || inRange.length !== points.length) {
-    throw new Error("혈당 기록을 지정한 기간으로 모두 가져올 수 없어요.");
+    throw new Error("측정 기록을 지정한 기간으로 모두 가져올 수 없어요.");
   }
   const earlier = await fetchPeriodPoints(fetchPoints, path, start, middle);
   const later = await fetchPeriodPoints(fetchPoints, path, middle, end);
