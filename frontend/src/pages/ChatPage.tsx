@@ -1,250 +1,601 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router";
+﻿import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "../auth/useAuth";
-import MeasurementSummary, { type Summary } from "../components/MeasurementSummary";
-import { ApiError, errorMessage, patientRequest, RECORDS_CHANGED } from "../measurementApi";
+import "./ChatPage.css";
 
-import { getHealthDestination, readHealthAction, type ChatContext, type HealthAction } from "../chat/healthActions";
-import { getStressDate } from "../stress/stressRecords";
-
-type Message = { role: "user" | "assistant"; content: string };
-type Proposal = {name: "record_glucose"; arguments: {value: number | string; context: string; measured_at: string}}
-  | {name: "record_blood_pressure"; arguments: {systolic: number; diastolic: number; measured_at: string}};
-type Pending = {status: "confirmation_required"; token: string; proposal: Proposal; expires_at: string};
-type Tool = Pending | {status: "ok"; data: Summary} | {status: "invalid_request" | "unavailable"};
-type Citation = {document_id: string; title?: string; publisher?: string; doi?: string; isbn?: string;
-  author_credit?: string; source_url?: string; license_url?: string; change_notice?: string;
-  ranges: {page: number; start: number; end: number}[]};
-type Reply = {action?: HealthAction; answer: string; evidence_status: string; missing_fields: string[]; citations: Citation[]; tool_results: Tool[]};
-type Recognition = {
-  lang: string; interimResults: boolean; continuous: boolean;
-  onresult: ((event: {results: ArrayLike<ArrayLike<{transcript: string}>>}) => void) | null;
-  onerror: (() => void) | null; onend: (() => void) | null; start(): void; abort(): void;
-};
-type VoiceWindow = Window & {SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition};
-
-function safeLink(value?: string) {
-  if (!value) return undefined;
-  try { return new URL(value).protocol === "https:" ? value : undefined; } catch { return undefined; }
+interface DietDraft {
+  food_summary: string;
+  energy_kcal: number;
+  protein_g: number;
+  sodium_mg: number;
+  potassium_mg: number;
+  phosphorus_mg: number;
+  carbs_g: number;
 }
 
-const contexts: Record<string, string> = {fasting: "공복", before_meal: "식전", after_meal: "식후",
-  bedtime: "취침 전", other: "기타", unknown: "미확인"};
+interface MedicationDraft {
+  drug_name: string;
+  dose: string;
+  frequency: string;
+  duration_days: number;
+}
+
+interface ExtractedDraft {
+  diet: DietDraft | null;
+  medications: MedicationDraft[];
+  glucose_mg_dl: number | null;
+  bp_systolic: number | null;
+  bp_diastolic: number | null;
+}
+
+interface ChatMessage {
+  id: string;
+  role: "assistant" | "user";
+  text: string;
+}
+
+interface DailySummary {
+  date: string;
+  diet_summary: {
+    total_kcal: number;
+    total_protein_g: number;
+    total_sodium_mg: number;
+    count: number;
+  };
+  medications: unknown[];
+  glucoses: unknown[];
+  vitals: unknown[];
+}
+
+function todayKST(): string {
+  const now = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  return now.toISOString().slice(0, 10);
+}
+
+function hasAnyData(draft: ExtractedDraft | null): boolean {
+  if (!draft) return false;
+  return Boolean(
+    draft.diet ||
+      (draft.medications && draft.medications.length > 0) ||
+      draft.glucose_mg_dl !== null ||
+      draft.bp_systolic !== null ||
+      draft.bp_diastolic !== null
+  );
+}
 
 export default function ChatPage() {
-  const { token, member } = useAuth();
-  const navigate = useNavigate();
-  const [actionContext, setActionContext] = useState<ChatContext>();
-  const [text, setText] = useState("");
-  const [history, setHistory] = useState<Message[]>([]);
-  const [reply, setReply] = useState<Reply | null>(null);
-  const [lastQuestion, setLastQuestion] = useState("");
-  const [useTools, setUseTools] = useState(false);
-  const [voiceDraft, setVoiceDraft] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [pending, setPending] = useState<Pending | null>(null);
-  const [expired, setExpired] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
-  const request = useRef<AbortController | null>(null);
-  const recognition = useRef<Recognition | null>(null);
-  const editor = useRef<HTMLTextAreaElement>(null);
-  const proposalHeading = useRef<HTMLHeadingElement>(null);
-  const voice = window as VoiceWindow;
-  const RecognitionClass = voice.SpeechRecognition ?? voice.webkitSpeechRecognition;
+  const { token, authStatus } = useAuth();
 
-  useEffect(() => () => {
-    request.current?.abort();
-    if (recognition.current) {
-      recognition.current.onend = recognition.current.onerror = recognition.current.onresult = null;
-      recognition.current.abort();
-    }
-    window.speechSynthesis?.cancel();
-  }, [token]);
+  const [targetDate, setTargetDate] = useState<string>(todayKST());
+  const [inputText, setInputText] = useState<string>("");
+  const [ocrText, setOcrText] = useState<string | null>(null);
+  const [ocrFileName, setOcrFileName] = useState<string | null>(null);
+  const [sourceChannel, setSourceChannel] = useState<"text" | "voice" | "image_ocr">("text");
+
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: "welcome",
+      role: "assistant",
+      text: "안녕하세요! 오늘 드신 식단, 복용한 약, 혈당·혈압을 말씀하시거나 처방전·식단 사진을 첨부해 주세요. 추출 결과를 확인한 뒤 '저장해줘'라고 말씀하시거나 저장 버튼을 누르면 홈 캘린더와 신장·대사 CDSS에 바로 반영됩니다.",
+    },
+  ]);
+
+  const [pendingDraft, setPendingDraft] = useState<ExtractedDraft | null>(null);
+  const [missingFields, setMissingFields] = useState<string[]>([]);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [listening, setListening] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [dailySummary, setDailySummary] = useState<DailySummary | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const appendMessage = useCallback((role: "assistant" | "user", text: string) => {
+    setMessages((prev) => [
+      ...prev,
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, role, text },
+    ]);
+  }, []);
+
+  const fetchDailyLogs = useCallback(
+    async (dateStr: string) => {
+      if (!token) return;
+      try {
+        const res = await fetch(`/api/chat/multimodal/daily-logs?date=${encodeURIComponent(dateStr)}`, {
+          cache: "no-store",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const data: DailySummary = await res.json();
+          setDailySummary(data);
+        }
+      } catch {
+        // 누적 현황 조회 실패 시 기존 상태 유지
+      }
+    },
+    [token]
+  );
 
   useEffect(() => {
-    if (!pending) return;
-    proposalHeading.current?.focus();
-    const timer = window.setTimeout(() => setExpired(true), Math.max(0, Date.parse(pending.expires_at) - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [pending]);
+    if (token) {
+      void fetchDailyLogs(targetDate);
+    }
+  }, [token, targetDate, fetchDailyLogs]);
 
-  function dictate() {
-    if (!RecognitionClass || request.current || recognition.current || pending) return;
-    setError("");
-    const recognizer = new RecognitionClass();
-    recognition.current = recognizer;
-    recognizer.lang = "ko-KR";
-    recognizer.interimResults = false;
-    recognizer.continuous = false;
-    recognizer.onresult = event => {
-      const draft = event.results[0]?.[0]?.transcript;
-      if (draft) { setText(draft.slice(0, 2500)); setVoiceDraft(true); editor.current?.focus(); }
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, pendingDraft]);
+
+  const handleCommitSave = useCallback(
+    async (draftToSave: ExtractedDraft | null) => {
+      if (!token) {
+        setErrorMsg("유효한 로그인이 필요합니다.");
+        return;
+      }
+      if (!draftToSave || !hasAnyData(draftToSave)) {
+        appendMessage("assistant", "현재 저장할 추출 항목이 없습니다. 먼저 식단, 복약, 혈당 또는 혈압을 입력해 주세요.");
+        return;
+      }
+
+      if (draftToSave.bp_systolic !== null && draftToSave.bp_diastolic === null) {
+        setMissingFields(["bp_diastolic"]);
+        appendMessage(
+          "assistant",
+          `수축기 혈압(${draftToSave.bp_systolic} mmHg)만 입력되어 있습니다. 이완기(최저) 혈압을 말씀하시거나 아래 카드 빈칸에 입력한 뒤 저장해 주세요.`
+        );
+        return;
+      }
+
+      setSaving(true);
+      setErrorMsg(null);
+      try {
+        const res = await fetch("/api/chat/multimodal/commit", {
+          method: "POST",
+          cache: "no-store",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            record_date: targetDate,
+            source_channel: sourceChannel,
+            diet: draftToSave.diet,
+            medications: draftToSave.medications,
+            glucose_mg_dl: draftToSave.glucose_mg_dl,
+            bp_systolic: draftToSave.bp_systolic,
+            bp_diastolic: draftToSave.bp_diastolic,
+          }),
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          const detail = typeof errData.detail === "string" ? errData.detail : "공용 DB 저장에 실패했습니다.";
+          setErrorMsg(detail);
+          appendMessage("assistant", detail);
+          return;
+        }
+
+        const result = await res.json();
+        const count = Array.isArray(result.saved_items) ? result.saved_items.length : 0;
+        setPendingDraft(null);
+        setMissingFields([]);
+        setOcrText(null);
+        setOcrFileName(null);
+        setSourceChannel("text");
+        appendMessage(
+          "assistant",
+          `${targetDate} 날짜로 총 ${count}건의 건강 기록이 공용 DB에 저장되었습니다. 홈 캘린더와 신장·대사 CDSS에도 즉시 반영됩니다.`
+        );
+        await fetchDailyLogs(targetDate);
+      } catch {
+        setErrorMsg("서버에 연결하거나 요청을 처리할 수 없습니다.");
+      } finally {
+        setSaving(false);
+      }
+    },
+    [appendMessage, fetchDailyLogs, sourceChannel, targetDate, token]
+  );
+
+  const handleSend = useCallback(
+    async (overrideText?: string, overrideChannel?: "text" | "voice" | "image_ocr") => {
+      if (!token) {
+        setErrorMsg("유효한 로그인이 필요합니다.");
+        return;
+      }
+      const rawText = (overrideText ?? inputText).trim();
+      const channel = overrideChannel ?? (ocrText ? "image_ocr" : sourceChannel);
+      if (!rawText && !ocrText) return;
+
+      const userDisplay = rawText || `[사진 첨부: ${ocrFileName || "이미지 OCR"}]`;
+      appendMessage("user", userDisplay);
+      if (overrideText === undefined) {
+        setInputText("");
+      }
+      setLoading(true);
+      setErrorMsg(null);
+
+      try {
+        const res = await fetch("/api/chat/multimodal/parse", {
+          method: "POST",
+          cache: "no-store",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            text: rawText || "첨부된 이미지 OCR 내용을 분석해 주세요.",
+            ocr_text: ocrText,
+            target_date: targetDate,
+            source_channel: channel,
+            pending_draft: pendingDraft,
+          }),
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          setErrorMsg(
+            typeof errData.detail === "string" ? errData.detail : "서버에 연결하거나 요청을 처리할 수 없습니다."
+          );
+          return;
+        }
+
+        const data = await res.json();
+        const intent: string = data.intent || "extract";
+        const reply: string = data.assistant_reply || "";
+        const extracted: ExtractedDraft | null = data.extracted || null;
+        const missing: string[] = Array.isArray(data.missing_fields) ? data.missing_fields : [];
+
+        if (intent === "commit_pending") {
+          await handleCommitSave(pendingDraft);
+          return;
+        }
+
+        if (intent === "cancel_pending") {
+          setPendingDraft(null);
+          setMissingFields([]);
+          appendMessage("assistant", reply || "대기 중인 입력 항목을 취소했습니다.");
+          return;
+        }
+
+        if ((intent === "extract" || intent === "merge_update") && hasAnyData(extracted)) {
+          setPendingDraft(extracted);
+          setMissingFields(missing);
+          if (reply) {
+            appendMessage("assistant", reply);
+          } else if (missing.includes("bp_diastolic")) {
+            appendMessage(
+              "assistant",
+              "수축기 혈압만 확인되었습니다. 이완기(최저) 혈압 수치도 말씀하시거나 아래 카드 빈칸에 입력해 주세요."
+            );
+          } else {
+            appendMessage(
+              "assistant",
+              `${targetDate} 날짜로 기록할 항목을 추출했습니다. 아래 확인 카드에서 내용을 검토한 뒤 '저장해줘'라고 말씀하시거나 [공용 DB에 저장]을 눌러주세요.`
+            );
+          }
+          return;
+        }
+
+        appendMessage(
+          "assistant",
+          reply || "식단 메뉴(예: 김치볶음밥, 닭가슴살), 복용 약품명, 또는 혈당·혈압 수치를 포함해 말씀해 주시면 자동으로 추출해 드립니다."
+        );
+      } catch {
+        setErrorMsg("서버에 연결하거나 요청을 처리할 수 없습니다.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [appendMessage, handleCommitSave, inputText, ocrFileName, ocrText, pendingDraft, sourceChannel, targetDate, token]
+  );
+
+  const handleVoiceInput = () => {
+    const SpeechRecognition =
+      (window as unknown as Record<string, unknown>).SpeechRecognition ||
+      (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      setErrorMsg("현재 브라우저에서는 음성 인식을 지원하지 않습니다. Chrome 또는 Edge를 사용해 주세요.");
+      return;
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const recognition = new (SpeechRecognition as any)();
+    recognition.lang = "ko-KR";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => {
+      setListening(true);
+      setErrorMsg(null);
     };
-    recognizer.onerror = () => setError("음성을 인식하지 못했습니다. 직접 입력할 수 있습니다.");
-    recognizer.onend = () => { recognition.current = null; setListening(false); };
-    try { recognizer.start(); setListening(true); } catch {
-      recognition.current = null; setError("마이크를 시작하지 못했습니다.");
-    }
-  }
 
-  function stopDictation() {
-    const recognizer = recognition.current;
-    if (!recognizer) return;
-    recognizer.onend = recognizer.onerror = recognizer.onresult = null;
-    recognition.current = null;
-    recognizer.abort();
-    setListening(false);
-  }
-
-  async function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const content = text.trim();
-    if (!token || request.current || listening || pending || !content || voiceDraft) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(true); setError(""); setStatus("");
-    const messages: Message[] = [...history.slice(-10), {role: "user", content}];
-    try {
-      const result = await patientRequest<Reply>(token, "/api/chat", {method: "POST", signal: controller.signal,
-        body: JSON.stringify({messages, use_health_tools: useTools, context: actionContext?.action})});
-      if (controller.signal.aborted) return;
-      setHistory([...messages, {role: "assistant", content: result.answer}]);
-      setReply({...result, tool_results: result.tool_results.filter(tool => tool.status !== "confirmation_required")});
-      setLastQuestion(content); setText("");
-      const proposal = result.tool_results.find((tool): tool is Pending => tool.status === "confirmation_required");
-      setPending(proposal ?? null);
-      setExpired(!!proposal && !(Date.parse(proposal.expires_at) > Date.now()));
-      setStatus("답변이 도착했습니다.");
-      const action = readHealthAction(result.action);
-      if (action?.operation === "cancel") setActionContext(undefined);
-      else if (action && !proposal && member) {
-        const next = {action, turnId: crypto.randomUUID(), date: getStressDate()};
-        if (action.operation === "view" || action.metric === "condition" || action.value !== undefined) {
-          setActionContext(undefined);
-          const destination = getHealthDestination(next, next.turnId, member.member_id);
-          void navigate(destination.path, {state: destination.state});
-        } else setActionContext(next);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    recognition.onresult = (event: any) => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      if (transcript) {
+        setSourceChannel("voice");
+        setInputText("");
+        void handleSend(transcript, "voice");
       }
-    } catch (reason) {
-      if (!controller.signal.aborted) setError(errorMessage(reason));
-    } finally {
-      if (request.current === controller) request.current = null;
-      if (!controller.signal.aborted) setBusy(false);
-    }
-  }
+    };
 
-  async function confirm() {
-    if (!token || request.current || !pending || expired) return;
-    if (!(Date.parse(pending.expires_at) > Date.now())) { setExpired(true); return; }
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(true); setError(""); setStatus("");
+    recognition.onerror = () => {
+      setErrorMsg("음성 인식 중 오류가 발생했습니다. 마이크 권한을 확인해 주세요.");
+      setListening(false);
+    };
+
+    recognition.onend = () => {
+      setListening(false);
+    };
+
+    recognition.start();
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !token) return;
+    setErrorMsg(null);
+    setLoading(true);
     try {
-      const result = await patientRequest<{replayed: boolean}>(token, "/api/chat/measurements/confirm", {
-        method: "POST", signal: controller.signal,
-        body: JSON.stringify({confirmed: true, token: pending.token, proposal: pending.proposal}),
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/ocr/extract", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
       });
-      if (controller.signal.aborted) return;
-      setPending(null);
-      setStatus(result.replayed ? "이미 저장된 기록입니다. 중복 저장하지 않았습니다." : "기록을 저장했습니다.");
-      window.dispatchEvent(new Event(RECORDS_CHANGED));
-      editor.current?.focus();
-    } catch (reason) {
-      if (!controller.signal.aborted) {
-        setError(errorMessage(reason));
-        if (reason instanceof ApiError && (reason.status === 401 || reason.status === 403)) setExpired(true);
+      if (!res.ok) {
+        setErrorMsg("이미지 OCR 분석에 실패했습니다. 텍스트로 직접 입력해 주세요.");
+        return;
       }
+      const data = await res.json();
+      const extractedText = data.text || data.ocr_text || "";
+      setOcrText(extractedText);
+      setOcrFileName(file.name);
+      setSourceChannel("image_ocr");
+      appendMessage("assistant", `첨부된 이미지(${file.name})에서 텍스트를 인식했습니다. 추가 메모를 입력하거나 [전송 및 분석]을 눌러주세요.`);
+    } catch {
+      setErrorMsg("이미지 업로드 중 서버 연결에 실패했습니다.");
     } finally {
-      if (request.current === controller) request.current = null;
-      if (!controller.signal.aborted) setBusy(false);
+      setLoading(false);
+      e.target.value = "";
     }
-  }
+  };
 
-  function speak() {
-    if (!reply || !window.speechSynthesis) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(
-      (reply.evidence_status === "insufficient_evidence" ? "근거가 부족합니다. " : "") + reply.answer);
-    utterance.lang = "ko-KR";
-    window.speechSynthesis.speak(utterance);
-  }
+  return (
+    <div className="multimodal-chat-page">
+      <header className="chat-topbar">
+        <h1>FITIF 멀티모달 건강 기록 채팅</h1>
+        <nav className="chat-nav-links">
+          <a href="/home">홈 캘린더</a>
+          <a href="/diet">신장·대사 CDSS</a>
+          <a href="/records">기록 조회</a>
+        </nav>
+      </header>
 
-  return <section className="care-page">
-    <h1>FITIF AI 건강 도우미</h1>
-    <Link to="/records">내 건강기록</Link>
-    <form onSubmit={send} className="care-card care-form">
-      <label>질문 또는 기록 요청
-        <textarea ref={editor} maxLength={2500} rows={4} value={text} onChange={event => setText(event.target.value)} /></label>
-      <label><span><input type="checkbox" checked={useTools} onChange={event => setUseTools(event.target.checked)} /> 이번 대화에서 내 측정 기록 도구 사용</span></label>
-      <p>{RecognitionClass ? "브라우저가 인식한 문장을 확인한 뒤 보내세요." : "이 브라우저에서는 질문을 직접 입력해 주세요."}</p>
-      {voiceDraft && <div className="care-card">
-        <p>음성 인식 결과의 숫자·단위·측정 시각을 확인하거나 위에서 수정해 주세요.</p>
-        <button type="button" onClick={() => setVoiceDraft(false)}>음성 인식 문장 확인</button>
-      </div>}
-      <div className="care-actions">
-        {RecognitionClass && (listening
-          ? <button type="button" onClick={stopDictation}>듣기 취소</button>
-          : <button type="button" disabled={busy || !!pending} onClick={dictate}>음성 입력 시작</button>)}
-        <button type="submit" disabled={busy || listening || voiceDraft || !!pending || !text.trim()}>질문 보내기</button>
-      </div>
-    </form>
-    {error && <p role="alert">{error}</p>}
-    <p role="status">{busy ? "요청 처리 중입니다." : status}</p>
-    {history.length > 2 && <details className="care-card">
-      <summary>이전 대화</summary>
-      <ol>{history.slice(0, -2).map((message, index) => <li key={index}>
-        <strong>{message.role === "user" ? "질문" : "답변"}</strong> {message.content}
-      </li>)}</ol>
-    </details>}
-    {pending && <section className="care-card" aria-labelledby="care-confirm-title">
-      <h2 id="care-confirm-title" ref={proposalHeading} tabIndex={-1}>측정 기록 저장 확인</h2>
-      <p>{pending.proposal.name === "record_glucose"
-        ? <>혈당 {pending.proposal.arguments.value} mg/dL · {contexts[pending.proposal.arguments.context] ?? "미확인"}</>
-        : <>혈압 {pending.proposal.arguments.systolic} / {pending.proposal.arguments.diastolic} mmHg</>}</p>
-      <p>측정 시각 {new Date(pending.proposal.arguments.measured_at).toLocaleString("ko-KR")} (기기 현지 시간)</p>
-      <p>서버 제안 원래 시각 {pending.proposal.arguments.measured_at}</p>
-      {expired ? <p role="alert">저장 확인 시간이 만료되었거나 확인 권한이 없습니다. 다시 제안받아 주세요.</p>
-        : <p>확인 버튼을 누를 때까지 저장되지 않습니다.</p>}
-      <div className="care-actions">
-        <button type="button" disabled={busy || expired} onClick={() => void confirm()}>이 값으로 저장 확인</button>
-        <button type="button" disabled={busy} onClick={() => {
-          setPending(null); setStatus("저장을 취소했습니다."); setError(""); editor.current?.focus();
-        }}>제안 취소</button>
-      </div>
-    </section>}
-    {reply && <>
-      <section className="care-card">
-        <h2>도우미 답변</h2>
-        <p><strong>내 질문</strong> {lastQuestion}</p>
-        {reply.evidence_status === "insufficient_evidence" && <p><strong>의료 근거 부족</strong>
-          {reply.missing_fields.length > 0 && " · 의료 근거를 적용하는 데 확인할 정보가 있습니다."}</p>}
-        <p>{reply.answer}</p>
-        {"speechSynthesis" in window && <div className="care-actions">
-          <button type="button" onClick={speak}>답변 읽어 주기</button>
-          <button type="button" onClick={() => window.speechSynthesis.cancel()}>읽기 중지</button>
-        </div>}
+      <section className="chat-date-bar">
+        <label htmlFor="target-date">캘린더 연동 기준 날짜</label>
+        <input
+          id="target-date"
+          type="date"
+          value={targetDate}
+          onChange={(e) => setTargetDate(e.target.value)}
+        />
       </section>
-      {reply.tool_results.some(tool => tool.status !== "confirmation_required") && <section className="care-card">
-        <h2>내 측정 기록</h2>
-        {reply.tool_results.map((tool, index) => tool.status === "ok" && tool.data?.series
-          ? <MeasurementSummary key={index} data={tool.data} />
-          : tool.status === "invalid_request" ? <p key={index}>측정값·단위·시각 또는 조회 기간을 다시 확인해 주세요.</p>
-          : tool.status === "unavailable" ? <p key={index}>측정 기록을 조회할 수 없습니다.</p> : null)}
-      </section>}
-      {reply.citations.length > 0 && <section className="care-card">
-        <h2>의료 근거 출처</h2>
-        <ul>{reply.citations.map((source, index) => <li key={index}>
-          {safeLink(source.source_url) ? <a href={safeLink(source.source_url)}>{source.title || source.document_id}</a>
-            : (source.title || source.document_id)}
-          {source.publisher && " · " + source.publisher}{source.author_credit && " · " + source.author_credit}
-          {source.doi && " · DOI " + source.doi}{source.isbn && " · ISBN " + source.isbn}
-          {source.ranges.length > 0 && " · " + source.ranges.map(r => r.page + "쪽 [" + r.start + ", " + r.end + ")").join(", ")}
-          {source.change_notice && " · " + source.change_notice}
-          {safeLink(source.license_url) && <> · <a href={safeLink(source.license_url)}>이용조건</a></>}
-        </li>)}</ul>
-      </section>}
-    </>}
-  </section>;
+
+      <section className="chat-quick-chips">
+        <button
+          type="button"
+          onClick={() => setInputText("점심으로 김치볶음밥 1공기랑 닭가슴살 소시지 1개 먹었어")}
+        >
+          + 식단 예시 입력
+        </button>
+        <button
+          type="button"
+          onClick={() => setInputText("아침 식후에 메트포르민 500mg 1정 복용했어")}
+        >
+          + 복약 예시 입력
+        </button>
+        <button
+          type="button"
+          onClick={() => setInputText("식후 혈당 118이고 혈압 126/82 나왔어")}
+        >
+          + 혈당·혈압 예시
+        </button>
+      </section>
+
+      <section className="chat-stream">
+        {messages.map((msg) => (
+          <div key={msg.id} className={`chat-bubble ${msg.role}`}>
+            {msg.text}
+          </div>
+        ))}
+        <div ref={chatEndRef} />
+      </section>
+
+      {pendingDraft && hasAnyData(pendingDraft) && (
+        <section className="chat-confirm-card">
+          <h2>추출 결과 확인 ({targetDate} DB 적재 예정)</h2>
+
+          {pendingDraft.diet && (
+            <div className="extract-box">
+              <strong>식단: {pendingDraft.diet.food_summary}</strong>
+              <div className="extract-grid">
+                <span>열량 {pendingDraft.diet.energy_kcal} kcal</span>
+                <span>단백질 {pendingDraft.diet.protein_g}g</span>
+                <span>나트륨 {pendingDraft.diet.sodium_mg}mg</span>
+              </div>
+            </div>
+          )}
+
+          {pendingDraft.medications.length > 0 && (
+            <div className="extract-box">
+              <strong>복약 ({pendingDraft.medications.length}건)</strong>
+              <ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
+                {pendingDraft.medications.map((m, idx) => (
+                  <li key={idx}>
+                    {m.drug_name} ({m.dose}, {m.frequency})
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {(pendingDraft.glucose_mg_dl !== null ||
+            pendingDraft.bp_systolic !== null ||
+            pendingDraft.bp_diastolic !== null) && (
+            <div className="extract-box">
+              <strong>생체 신호</strong>
+              <div style={{ marginTop: "6px", display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "center" }}>
+                {pendingDraft.glucose_mg_dl !== null && (
+                  <span>혈당: {pendingDraft.glucose_mg_dl} mg/dL</span>
+                )}
+                {(pendingDraft.bp_systolic !== null || pendingDraft.bp_diastolic !== null) && (
+                  <span>
+                    혈압: {pendingDraft.bp_systolic ?? "-"} /{" "}
+                    <input
+                      type="number"
+                      aria-label="이완기 혈압 입력"
+                      placeholder="이완기 입력"
+                      value={pendingDraft.bp_diastolic ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value === "" ? null : Number(e.target.value);
+                        setPendingDraft((prev) => (prev ? { ...prev, bp_diastolic: val } : prev));
+                        if (val !== null) {
+                          setMissingFields((prev) => prev.filter((f) => f !== "bp_diastolic"));
+                        }
+                      }}
+                      style={{
+                        width: "88px",
+                        padding: "3px 6px",
+                        border: missingFields.includes("bp_diastolic")
+                          ? "1.5px solid #d97706"
+                          : "1px solid #cbd5e1",
+                        borderRadius: "6px",
+                      }}
+                    />{" "}
+                    mmHg
+                  </span>
+                )}
+              </div>
+              {missingFields.includes("bp_diastolic") && (
+                <p style={{ color: "#b45309", fontSize: "0.84rem", margin: "6px 0 0" }}>
+                  * 이완기(최저) 혈압이 비어 있습니다. 말씀하시거나 위 칸에 입력한 뒤 저장해 주세요.
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="chat-tool-btns">
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={saving}
+              onClick={() => void handleCommitSave(pendingDraft)}
+            >
+              {saving ? "저장 중..." : "공용 DB에 저장"}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={saving}
+              onClick={() => {
+                setPendingDraft(null);
+                setMissingFields([]);
+              }}
+            >
+              취소
+            </button>
+          </div>
+        </section>
+      )}
+
+      <section className="chat-composer">
+        {ocrFileName && (
+          <div style={{ fontSize: "0.84rem", color: "#0f766e", fontWeight: 600 }}>
+            첨부됨: {ocrFileName}{" "}
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: "2px 8px", marginLeft: "6px" }}
+              onClick={() => {
+                setOcrText(null);
+                setOcrFileName(null);
+                setSourceChannel("text");
+              }}
+            >
+              제거
+            </button>
+          </div>
+        )}
+        <textarea
+          rows={3}
+          placeholder="오늘 먹은 음식, 복용 약, 혈당/혈압을 입력하거나 음성·사진으로 등록하세요..."
+          value={inputText}
+          onChange={(e) => {
+            setInputText(e.target.value);
+            if (!ocrText) setSourceChannel("text");
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void handleSend();
+            }
+          }}
+        />
+        <div className="chat-toolbar">
+          <div className="chat-tool-btns">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(e) => void handleFileUpload(e)}
+            />
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={loading || authStatus !== "authenticated"}
+            >
+              사진/처방전 OCR
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleVoiceInput}
+              disabled={loading || listening || authStatus !== "authenticated"}
+            >
+              {listening ? "듣는 중..." : "음성 입력"}
+            </button>
+          </div>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={loading || authStatus !== "authenticated" || (!inputText.trim() && !ocrText)}
+            onClick={() => void handleSend()}
+          >
+            {loading ? "분석 중..." : "전송 및 분석"}
+          </button>
+        </div>
+      </section>
+
+      {errorMsg && <p style={{ color: "#dc2626", fontSize: "0.9rem", margin: 0 }}>{errorMsg}</p>}
+
+      {dailySummary && (
+        <section className="daily-sync-panel">
+          <h3>{dailySummary.date} 공용 DB 누적 현황 (홈 캘린더·CDSS 연동)</h3>
+          <p style={{ margin: "4px 0" }}>
+            식단 {dailySummary.diet_summary.count}건 · 총 {dailySummary.diet_summary.total_kcal} kcal / 단백질{" "}
+            {dailySummary.diet_summary.total_protein_g}g / 나트륨 {dailySummary.diet_summary.total_sodium_mg}mg
+          </p>
+          <p style={{ margin: "4px 0" }}>복약 {dailySummary.medications.length}건</p>
+          <p style={{ margin: "4px 0" }}>
+            혈당 {dailySummary.glucoses.length}건 · 혈압 {dailySummary.vitals.length}건
+          </p>
+        </section>
+      )}
+    </div>
+  );
 }
