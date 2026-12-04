@@ -12,7 +12,9 @@ _WRITE = re.compile(
     r"(?:저장|기록|입력|추가)\s*(?:해|하라|부탁|좀|하고\s*싶)"
     r"|^\s*(?:please\s+)?(?:save|record|log)\s+|\b(?:could you|can you|please)\s+(?:save|record|log)\b", re.I,
 )
-_MEASUREMENT = re.compile(r"혈당|혈압|혈땅|바압|수치|단위|측정|기록|저장|\bCGM\b", re.I)
+# Korean particles are Unicode word characters, even when attached to a Latin acronym.
+_CGM_TOKEN = r"(?<![A-Za-z0-9_])CGM(?![A-Za-z0-9_])"
+_MEASUREMENT = re.compile(rf"혈당|혈압|혈땅|바압|수치|단위|측정|기록|저장|{_CGM_TOKEN}", re.I)
 _NEGATED = re.compile(
     r"(?:저장|기록|입력|추가|조회)[^.!?\n]{0,18}(?:하지\s*마|하지\s*말|안\s*해|안\s*할|하지\s*않)"
     r"|(?:기록|저장|입력|추가|조회)\s*(?:마세요|말아\s*줘|말고|마(?:\s|[.!?,…]|$))"
@@ -24,12 +26,14 @@ _UNCERTAIN = re.compile(
 )
 _OTHER_OWNER = re.compile(r"(?:다른|타)\s*회원|\banother\s+(?:patient|member)\b", re.I)
 _FOLLOW_UP = re.compile(r"그럼|바꿔|대신|아까|그\s*기록|\binstead\b", re.I)
-_CGM = re.compile(r"\bCGM\b|연속\s*혈당", re.I)
+_CGM = re.compile(rf"{_CGM_TOKEN}|연속\s*혈당", re.I)
 _MANUAL = re.compile(r"수동\s*혈당|직접\s*(?:잰|재|측정)|손끝\s*혈당", re.I)
 _UNSUPPORTED_PERIOD = re.compile(r"(?:최근|지난)\s*(\d+)\s*일(?:간)?|\blast\s+(\d+)\s+days?\b", re.I)
 _PERIOD = re.compile(r"(?<!\d)(7|30)\s*(?:일|days?\b)", re.I)
 _EXCLUDED_PERIOD = re.compile(r"(?<!\d)(?:7|30)\s*일\s*(?:은|는|도)?\s*말고")
-_EXCLUDED_SERIES = re.compile(r"(?:혈압|(?:수동\s*)?혈당|\bCGM\b|연속\s*혈당)\s*(?:은|는|도)?\s*말고", re.I)
+_EXCLUDED_SERIES = re.compile(
+    rf"(?:혈압|(?:수동\s*)?혈당|{_CGM_TOKEN}|연속\s*혈당)\s*(?:은|는|도)?\s*말고", re.I,
+)
 _LOOKUP = re.compile(r"조회|보여|통계|기록|평균|건수|\b(?:read|show|average|count)\b", re.I)
 
 

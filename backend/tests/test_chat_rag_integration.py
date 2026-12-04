@@ -264,6 +264,22 @@ class ChatRagIntegrationTests(unittest.TestCase):
             lookup.assert_not_called()
             self.model.assert_not_called()
 
+    def test_cgm_with_korean_particle_preserves_explicit_query_scope(self):
+        for text, sources in (
+            ("제 수동 혈당과 CGM의 최근 7일, 30일 통계를 각각 보여 주세요.", ("manual_glucose", "cgm")),
+            ("CGM으로 잰 최근 7일, 30일 통계를 보여 주세요.", ("cgm",)),
+            ("CGM은 말고 수동 혈당 최근 7일, 30일 통계를 보여 주세요.", ("manual_glucose",)),
+            ("XCGM12 설명과 수동 혈당 최근 7일, 30일 통계를 보여 주세요.", ("manual_glucose",)),
+        ):
+            with self.subTest(text=text), patch("backend.measurement_tools.load_summary", return_value={}) as lookup:
+                self.model.side_effect = [io.StringIO(json.dumps({"message": {
+                    "content": '{"name":"read_glucose","arguments":{"days":[7,30]}}'}}))]
+                response = self.request(use_health_tools=True, messages=[{"role": "user", "content": text}])
+                self.assertEqual(response.json()["tool_results"][0]["status"], "ok")
+                self.assertEqual(lookup.call_args.args, (901,))
+                self.assertEqual(lookup.call_args.kwargs["sources"], sources)
+                self.assertEqual(lookup.call_args.kwargs["days"], (7, 30))
+
     def test_planner_cannot_reuse_write_intent_from_history(self):
         self.model.side_effect = [io.StringIO(json.dumps({"message": {"content": json.dumps(
             {"name": "record_glucose", "arguments": {"value": 123, "unit": "mg/dL",
