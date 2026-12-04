@@ -138,7 +138,7 @@ def chat(
                               "실시간 날씨를 확인할 수 없으면 그 사실을 말해."}, *turns])
         return {**no_evidence, "answer": answer}
     measurement = is_measurement_request(text, history)
-    disposition = input_disposition(text) if payload.use_health_tools or payload.include_measurements else None
+    disposition = input_disposition(text, history) if payload.use_health_tools or payload.include_measurements else None
     if payload.use_health_tools and disposition is None and measurement:
         disposition = write_disposition(text)
         if disposition is None and unsupported_measurement_read(text):

@@ -58,8 +58,8 @@ class ServiceReadArgs(StrictObject):
 
 def service_read_args(call):
     args = ServiceReadArgs.model_validate(call.arguments)
-    if "source" in args.model_fields_set and call.name != "read_glucose":
-        raise ValueError("source filter is only supported for read_glucose")
+    if "source" in args.model_fields_set and call.name not in ("read_glucose", "summarize_measurements"):
+        raise ValueError("source filter is only supported for glucose")
     return args
 
 
@@ -143,7 +143,9 @@ def execute_tool(member_id, call, *, now=None):
         except ValueError:
             raise HTTPException(422, "조회 기간을 확인해 주세요.") from None
         days = (args.days,) if isinstance(args.days, int) else (7, 30)
-        sources = (args.source,) if args.source else READS[call.name]
+        sources = READS[call.name]
+        if args.source:
+            sources = tuple(source for source in sources if source in (args.source, "blood_pressure"))
         return {"name": call.name, "status": "ok", "data": load_summary(
             member_id, sources=sources, days=days, now=now)}
     values = _write_values(call, now)

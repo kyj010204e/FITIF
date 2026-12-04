@@ -37,7 +37,8 @@ _EXCLUDED_PERIOD = re.compile(r"(?<!\d)(?:7|30)\s*일\s*(?:은|는|도)?\s*말�
 _EXCLUDED_SERIES = re.compile(
     rf"(?:혈압|(?:수동\s*)?혈당|{_CGM_TOKEN}|연속\s*혈당)\s*(?:은|는|도)?\s*말고", re.I,
 )
-_LOOKUP = re.compile(r"조회|보여|통계|기록|평균|건수|\b(?:read|show|average|count)\b", re.I)
+_LOOKUP = re.compile(r"조회|보여|통계|기록|평균|건수|비교|추세|변화|\b(?:read|show|average|count|compare|trend)\b", re.I)
+_FOLLOW_UP_PERIOD = re.compile(r"(?<!\d)(\d+)\s*(?:일(?=\s|[간은는로치분?!.]|$)|days?\b)", re.I)
 _UNSUPPORTED_METRIC = re.compile(r"맥박|심박|호흡\s*수|체온|몸무게|체중|식단|식사\s*(?:시각|시간|기록)|"
                                  r"운동\s*(?:기록|시간|강도)|수면|복약|증상")
 _CLINICAL = re.compile(r"의료|근거|권고|정상|위험|관리|괜찮|건강|원인|이유|약|진단|치료|"
@@ -56,15 +57,20 @@ _GLUCOSE_CONTEXT = {
 }
 
 
-def input_disposition(text):
+def input_disposition(text, history=()):
     if _OTHER_OWNER.search(text):
         return "other_owner"
     if _NEGATED.search(text):
         return "cancelled"
     if _MEASUREMENT.search(text) and _UNCERTAIN.search(text):
         return "clarification_required"
+    periods = _UNSUPPORTED_PERIOD.findall(text)
     if _MEASUREMENT.search(text) and _LOOKUP.search(text) and any(
-        int(korean or english) not in (7, 30) for korean, english in _UNSUPPORTED_PERIOD.findall(text)
+        int(korean or english) not in (7, 30) for korean, english in periods
+    ):
+        return "unsupported_period"
+    if _FOLLOW_UP.search(text) and _prior_read(history) and any(
+        int(day) not in (7, 30) for day in _FOLLOW_UP_PERIOD.findall(text)
     ):
         return "unsupported_period"
     return None
@@ -73,27 +79,40 @@ def input_disposition(text):
 def _read_scope(text):
     text = _EXCLUDED_SERIES.sub("", text)
     cgm = bool(_CGM.search(text))
+    manual = bool(_MANUAL.search(text))
+    source = "cgm" if cgm and not manual else "manual_glucose" if manual and not cgm else None
     pressure = "혈압" in text or bool(re.search(r"\bblood pressure\b", text, re.I))
     glucose = cgm or "혈당" in text or bool(re.search(r"\b(?:glucose|blood sugar)\b", text, re.I))
     if pressure and glucose:
-        return "summarize_measurements", None
+        return "summarize_measurements", source
     if pressure:
         return "read_blood_pressure", None
     if glucose:
-        manual = bool(_MANUAL.search(text))
-        source = "cgm" if cgm and not manual else "manual_glucose" if manual and not cgm else None
         return "read_glucose", source
     return None
 
 
+def _prior_read(history):
+    return next((turn for turn in reversed(history)
+                 if _read_scope(turn) and (_LOOKUP.search(turn) or _PERIOD.search(turn))
+                 and not _WRITE.search(turn) and input_disposition(turn) is None), None)
+
+
+def _requested_days(text):
+    return sorted({int(day) for day in _PERIOD.findall(_EXCLUDED_PERIOD.sub("", text))})
+
+
 def is_measurement_request(text, history):
-    follow_up = _FOLLOW_UP.search(text) and any(_read_scope(turn) is not None for turn in history)
-    return bool((_LOOKUP.search(text) or _WRITE.search(text) or _PERIOD.search(text))
-                and (_MEASUREMENT.search(text) or _read_scope(text) or _UNSUPPORTED_METRIC.search(text) or follow_up))
+    follow_up = _FOLLOW_UP.search(text) and _prior_read(history)
+    has_intent = _LOOKUP.search(text) or _WRITE.search(text) or _PERIOD.search(text)
+    return bool((has_intent and (_MEASUREMENT.search(text) or _read_scope(text)
+                                 or _UNSUPPORTED_METRIC.search(text) or follow_up))
+                or (follow_up and (_read_scope(text) or _UNSUPPORTED_METRIC.search(text))))
 
 
 def unsupported_measurement_read(text):
-    return bool(_LOOKUP.search(text) and _UNSUPPORTED_METRIC.search(text) and not _read_scope(text)
+    return bool((_LOOKUP.search(text) or _FOLLOW_UP.search(text))
+                and _UNSUPPORTED_METRIC.search(text) and not _read_scope(text)
                 and not needs_medical_evidence(text))
 
 
@@ -176,17 +195,18 @@ def constrain_call(call, text, history):
 
     # Validate the whole untrusted argument object before applying request scope.
     service_read_args(call)
+    if input_disposition(text, history) is not None:
+        raise ValueError("Read request was blocked")
     scope = _read_scope(text)
-    if scope is None and _FOLLOW_UP.search(text):
-        scope = next((scope for turn in reversed(history)
-                      if (scope := _read_scope(turn)) is not None), None)
-    requested_days = {int(day) for day in _PERIOD.findall(_EXCLUDED_PERIOD.sub("", text))}
+    prior = _prior_read(history) if _FOLLOW_UP.search(text) else None
+    if scope is None and prior is not None:
+        scope = _read_scope(prior)
+    requested_days = _requested_days(text) or (_requested_days(prior) if prior is not None else [])
     arguments = call.arguments.copy()
     if requested_days:
-        ordered_days = sorted(requested_days)
-        arguments["days"] = ordered_days[0] if len(ordered_days) == 1 else ordered_days
+        arguments["days"] = requested_days[0] if len(requested_days) == 1 else requested_days
     if scope is None:
-        return ToolCall(name=call.name, arguments=arguments)
+        raise ValueError("Read scope was not stated")
     name, source = scope
     arguments.pop("source", None)
     if source is not None:
