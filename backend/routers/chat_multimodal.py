@@ -8,6 +8,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from ..measurement_planner import input_disposition
 from ..measurement_tools import ToolCall, execute_tool
 from .auth import get_current_member, owned_member_id
 from .gemma_chat import (ChatInput, URGENT, _invalid_json_constant, _unique_json_object, call_ollama, chat)
@@ -25,6 +26,16 @@ _GLUCOSE = re.compile(r"(?<![\d.\-+])([0-9]{1,4}(?:\.[0-9]+)?)\s*mg\s*/\s*dL(?![
 _PRESSURE = re.compile(r"(?<![\d.\-+])([0-9]{1,3})\s*[/에]\s*([0-9]{1,3})\s*mm\s*Hg(?![A-Za-z0-9_])", re.I)
 _SYSTOLIC = re.compile(r"(?:혈압|수축기|최고)\s*(?:은|는|이|가)?\s*([0-9]{1,3})(?![0-9.])(?!(?:\s*[/에]\s*\d))")
 _DIASTOLIC = re.compile(r"(?:이완기|최저)\s*(?:은|는|이|가)?\s*([0-9]{1,3})(?![0-9.])")
+_INDIRECT_READING = re.compile(
+    r"(?:잰|쟀|재\s*(?:봤|보니|보고))[^!\n?]{0,42}"
+    r"(?:[0-9]+|[일이삼사오육칠팔구십백천]+)\s*(?:이|가|이었|였|나왔|나오)"
+)
+_SPOKEN_READING = re.compile(r"(?:혈당|혈압)\s*[이가은는,:]?\s*[일이삼사오육칠팔구십백천]*[십백천][일이삼사오육칠팔구십백천]*")
+_OTHER_PERSON_READING = re.compile(
+    r"(?:남편|아내|어머니|아버지|엄마|아들|딸|보호자)(?:이|가|의|는|은|\s)"
+    r"[^.!?\n]{0,12}(?:혈당|혈압|측정값|수치)"
+)
+_CORRECTION = re.compile(r"(?:^|[.!?…]\s*|,\s*)아니(?:지|요)?(?:[,\s]|$)|정정|잘못\s*(?:봤|말했)|다시\s*보니까")
 _INTENTS = ("extract", "merge_update", "commit_pending", "cancel_pending", "chat")
 
 
@@ -156,7 +167,26 @@ def parse_multimodal_entry(
         "source_channel": body.source_channel,
     }
     is_recording = body.ocr_text or body.pending_draft or _ENTRY.search(combined)
-    if urgent or _ADVICE.search(body.text) or _READ.search(body.text) or not is_recording:
+    bypass_draft = urgent or _ADVICE.search(body.text) or _READ.search(body.text)
+    # Do not offer a stale or guessed reading when ownership or the current value is unclear.
+    if not bypass_draft:
+        disposition = input_disposition(body.text)
+        notice = None
+        if disposition == "other_owner" or _OTHER_PERSON_READING.search(body.text):
+            notice = "로그인한 회원 본인의 기록만 저장할 수 있어요."
+        elif disposition == "cancelled":
+            return base | {"intent": "cancel_pending", "assistant_reply": "기록 초안을 취소했어요.",
+                           "missing_fields": [], "extracted": ExtractedDraft().model_dump()}
+        elif (disposition == "clarification_required" or _SPOKEN_READING.search(body.text)
+              or not is_recording and _INDIRECT_READING.search(body.text)
+              or is_recording and (_CORRECTION.search(body.text)
+                                   or len(set(_GLUCOSE.findall(combined))) > 1
+                                   or len(set(_PRESSURE.findall(combined))) > 1)):
+            notice = "어떤 항목인지와 최종 측정값·단위를 다시 말씀해 주시겠어요?"
+        if notice:
+            return base | {"intent": "extract", "assistant_reply": notice, "missing_fields": [],
+                           "extracted": ExtractedDraft().model_dump()}
+    if bypass_draft or not is_recording:
         result = {"intent": "chat"}
     else:
         previous = body.pending_draft.model_dump() if body.pending_draft else None
