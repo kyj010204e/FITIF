@@ -242,7 +242,7 @@ def answer_messages(payload: ChatInput, sources, *, measurement_context=None):
     return incoming
 
 
-def call_ollama(incoming):
+def call_ollama(incoming, *, response_format=None):
     model = os.environ.get("FITIF_GEMMA_MODEL", "").strip()
     if not model:
         raise HTTPException(503, "3060 백엔드에 Gemma 모델 이름을 설정해 주세요.")
@@ -258,6 +258,8 @@ def call_ollama(incoming):
         "keep_alive": settings.keep_alive,
         "options": {"num_ctx": context_tokens, "num_predict": 512},
     }
+    if response_format is not None:
+        body["format"] = response_format
     request = Request(
         endpoint,
         data=json.dumps(body).encode("utf-8"),

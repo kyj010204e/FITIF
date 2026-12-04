@@ -30,6 +30,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from .database import cgm_relation, get_connection
 from .routers.auth import get_current_member, owned_member_id, router as auth_router
 from .routers.gemma_chat import router as gemma_chat_router
+from .routers.chat_multimodal import router as chat_multimodal_router
 from .routers.measurements import router as measurement_router
 from .rag_startup import rag_lifespan
 from .routers.condition import router as condition_router
@@ -99,6 +100,7 @@ async def audit_api_request(request: Request, call_next):
 
 app.include_router(auth_router)
 app.include_router(gemma_chat_router)
+app.include_router(chat_multimodal_router)
 app.include_router(measurement_router)
 app.include_router(ocr_router)
 app.include_router(condition_router)
