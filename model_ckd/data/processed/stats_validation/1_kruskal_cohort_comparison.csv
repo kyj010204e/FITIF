@@ -1,0 +1,11 @@
+﻿feature,median_DRYAD_CKD_ROUTE,median_CDC_NHANES_2021_2023,median_KNHANES_HN24_ALL,kruskal_H,p_value,significant
+f1_glycemic_cv,30.12,27.85,27.85,12503.23,0.00e+00,Yes (p<0.05)
+f2_glycemic_iauc,114.02,105.42,105.42,12497.66,0.00e+00,Yes (p<0.05)
+f3_tir_out_rate,18.08,16.72,16.72,12505.98,0.00e+00,Yes (p<0.05)
+f4_drug_pk_load,1.696,1.42,1.42,3080.64,0.00e+00,Yes (p<0.05)
+f5_oct2_nsaid_score,1.5,0.5,0.5,16159.05,0.00e+00,Yes (p<0.05)
+f6_sodium_excess,1.4,0.807,0.807,6331.26,0.00e+00,Yes (p<0.05)
+f7_potassium_load,2.984,1.446,1.446,8264.61,0.00e+00,Yes (p<0.05)
+f8_protein_phos_load,1.976,1.269,1.269,8101.32,0.00e+00,Yes (p<0.05)
+f9_hemodynamic_load,0.724,0.232,0.195,1906.82,0.00e+00,Yes (p<0.05)
+total_renal_burden_index,14.351,9.38,9.602,8885.96,0.00e+00,Yes (p<0.05)

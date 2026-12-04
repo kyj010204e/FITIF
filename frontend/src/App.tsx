@@ -1,4 +1,4 @@
-
+﻿
 import {
   BrowserRouter,
   Navigate,
@@ -13,6 +13,7 @@ import AppLayout from "./layouts/AppLayout";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import HomePage from "./pages/HomePage";
+import KidneyCdssPage from "./pages/KidneyCdssPage";
 import HealthRecordsPage, {
   WearableRegistrationPage,
 } from "./pages/HealthRecordsPage";
@@ -76,7 +77,7 @@ function AppRoutes() {
       {/* 인증된 사용자만 접근하는 앱 화면 */}
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout />}>
-          <Route path="/home" element={<HomePage />} />
+          <Route path="/home" element={<HomePage />} />`n          <Route path="/diet" element={<KidneyCdssPage />} />
           <Route path="/records" element={<><HealthRecordPage /><HealthRecordsPage heading={false} /></>} />
           <Route path="/records/glucose" element={<TeamGlucosePage />} />
           <Route path="/records/stress" element={<StressPage />} />
@@ -104,3 +105,4 @@ export default function App() {
     </BrowserRouter>
   );
 }
+

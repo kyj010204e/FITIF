@@ -1,4 +1,4 @@
-
+﻿
 """
 FITIF Health Data API
 
@@ -37,6 +37,7 @@ from .routers.condition import router as condition_router
 from .routers.stress import router as stress_router
 from .routers.document_ocr import router as document_ocr_router
 from .routers.document_review import router as document_review_router
+from .routers.kidney_cdss import router as kidney_router
 from ocr_loader.ocr_router import router as ocr_router
 
 
@@ -107,6 +108,7 @@ app.include_router(condition_router)
 app.include_router(stress_router)
 app.include_router(document_ocr_router)
 app.include_router(document_review_router)
+app.include_router(kidney_router)
 
 
 # ==============================================
@@ -310,3 +312,4 @@ def get_cgm_readings(
         "limit": limit,
         "readings": readings
     }
+

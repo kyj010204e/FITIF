@@ -67,3 +67,5 @@ adapter_model.bin
 /tmp/
 *.log
 *.tmp
+
+model_ckd/data/raw/

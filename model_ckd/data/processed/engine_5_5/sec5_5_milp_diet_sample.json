@@ -1,0 +1,630 @@
+{
+  "case1_severe_ckd": {
+    "status": "optimal",
+    "total_master_pool": 498,
+    "active_candidate_pool": 90,
+    "excluded_applied": [],
+    "pinned_applied": [],
+    "remaining_budget_input": {
+      "sodium_mg": 305.0,
+      "potassium_mg": 500.0,
+      "phosphorus_mg": 245.0,
+      "protein_g": 5.3
+    },
+    "meal_set_options": [
+      {
+        "set_name": "A세트 (추천 1순위: 영양 균형 최적)",
+        "items": [
+          {
+            "food_name": "곤드레밥",
+            "role": "staple",
+            "recommended_grams": 135.1,
+            "kcal": 167.5,
+            "carb_g": 36.2,
+            "sugar_g": 0.2,
+            "fiber_g": 5.9,
+            "sodium_mg": 12.2,
+            "potassium_mg": 31.1,
+            "phosphorus_mg": 50.0,
+            "protein_g": 3.0
+          },
+          {
+            "food_name": "꽃송이버섯(데친것)",
+            "role": "veg_side",
+            "recommended_grams": 120.0,
+            "kcal": 26.4,
+            "carb_g": 10.8,
+            "sugar_g": 0.4,
+            "fiber_g": 4.8,
+            "sodium_mg": 1.2,
+            "potassium_mg": 74.4,
+            "phosphorus_mg": 24.0,
+            "protein_g": 1.0
+          },
+          {
+            "food_name": "연근(데친것)",
+            "role": "veg_side",
+            "recommended_grams": 120.0,
+            "kcal": 74.4,
+            "carb_g": 17.3,
+            "sugar_g": 0.7,
+            "fiber_g": 3.4,
+            "sodium_mg": 7.2,
+            "potassium_mg": 206.4,
+            "phosphorus_mg": 51.6,
+            "protein_g": 1.3
+          }
+        ],
+        "totals": {
+          "kcal": 268.3,
+          "carb_g": 64.3,
+          "sugar_g": 1.3,
+          "fiber_g": 14.1,
+          "sodium_mg": 20.6,
+          "potassium_mg": 311.9,
+          "phosphorus_mg": 125.6,
+          "protein_g": 5.3
+        },
+        "budget_utilization_pct": {
+          "sodium_mg": 6.8,
+          "potassium_mg": 62.4,
+          "phosphorus_mg": 51.3,
+          "protein_g": 100.0
+        }
+      },
+      {
+        "set_name": "B세트 (대안 2순위: 반찬 변화)",
+        "items": [
+          {
+            "food_name": "곤드레밥",
+            "role": "staple",
+            "recommended_grams": 194.8,
+            "kcal": 241.6,
+            "carb_g": 52.2,
+            "sugar_g": 0.3,
+            "fiber_g": 8.6,
+            "sodium_mg": 17.5,
+            "potassium_mg": 44.8,
+            "phosphorus_mg": 72.1,
+            "protein_g": 4.3
+          },
+          {
+            "food_name": "우엉(데친것)",
+            "role": "veg_side",
+            "recommended_grams": 35.0,
+            "kcal": 18.2,
+            "carb_g": 4.0,
+            "sugar_g": 0.2,
+            "fiber_g": 1.9,
+            "sodium_mg": 1.8,
+            "potassium_mg": 74.2,
+            "phosphorus_mg": 23.1,
+            "protein_g": 0.7
+          },
+          {
+            "food_name": "목이버섯",
+            "role": "veg_side",
+            "recommended_grams": 35.0,
+            "kcal": 6.3,
+            "carb_g": 2.5,
+            "sugar_g": 0.0,
+            "fiber_g": 1.2,
+            "sodium_mg": 1.4,
+            "potassium_mg": 70.3,
+            "phosphorus_mg": 6.6,
+            "protein_g": 0.4
+          }
+        ],
+        "totals": {
+          "kcal": 266.1,
+          "carb_g": 58.7,
+          "sugar_g": 0.5,
+          "fiber_g": 11.7,
+          "sodium_mg": 20.7,
+          "potassium_mg": 189.3,
+          "phosphorus_mg": 101.8,
+          "protein_g": 5.4
+        },
+        "budget_utilization_pct": {
+          "sodium_mg": 6.8,
+          "potassium_mg": 37.9,
+          "phosphorus_mg": 41.6,
+          "protein_g": 101.9
+        }
+      },
+      {
+        "set_name": "C세트 (대안 3순위: 또 다른 조합)",
+        "items": [
+          {
+            "food_name": "곤드레밥",
+            "role": "staple",
+            "recommended_grams": 172.5,
+            "kcal": 213.9,
+            "carb_g": 46.2,
+            "sugar_g": 0.3,
+            "fiber_g": 7.6,
+            "sodium_mg": 15.5,
+            "potassium_mg": 39.7,
+            "phosphorus_mg": 63.8,
+            "protein_g": 3.8
+          },
+          {
+            "food_name": "취나물",
+            "role": "veg_side",
+            "recommended_grams": 35.0,
+            "kcal": 13.6,
+            "carb_g": 2.7,
+            "sugar_g": 0.0,
+            "fiber_g": 2.4,
+            "sodium_mg": 4.2,
+            "potassium_mg": 42.0,
+            "phosphorus_mg": 7.3,
+            "protein_g": 0.8
+          },
+          {
+            "food_name": "도라지",
+            "role": "veg_side",
+            "recommended_grams": 35.0,
+            "kcal": 14.3,
+            "carb_g": 3.1,
+            "sugar_g": 0.4,
+            "fiber_g": 2.1,
+            "sodium_mg": 0.3,
+            "potassium_mg": 98.3,
+            "phosphorus_mg": 16.4,
+            "protein_g": 0.7
+          }
+        ],
+        "totals": {
+          "kcal": 241.8,
+          "carb_g": 52.0,
+          "sugar_g": 0.7,
+          "fiber_g": 12.1,
+          "sodium_mg": 20.0,
+          "potassium_mg": 180.0,
+          "phosphorus_mg": 87.5,
+          "protein_g": 5.3
+        },
+        "budget_utilization_pct": {
+          "sodium_mg": 6.6,
+          "potassium_mg": 36.0,
+          "phosphorus_mg": 35.7,
+          "protein_g": 100.0
+        }
+      }
+    ]
+  },
+  "case1_severe_ckd_reroll": {
+    "status": "optimal",
+    "total_master_pool": 498,
+    "active_candidate_pool": 90,
+    "excluded_applied": [
+      "곤드레밥",
+      "연근(데친것)",
+      "꽃송이버섯(데친것)"
+    ],
+    "pinned_applied": [],
+    "remaining_budget_input": {
+      "sodium_mg": 305.0,
+      "potassium_mg": 500.0,
+      "phosphorus_mg": 245.0,
+      "protein_g": 5.3
+    },
+    "meal_set_options": [
+      {
+        "set_name": "A세트 (추천 1순위: 영양 균형 최적)",
+        "items": [
+          {
+            "food_name": "현미밥",
+            "role": "staple",
+            "recommended_grams": 80.0,
+            "kcal": 137.6,
+            "carb_g": 31.1,
+            "sugar_g": 0.0,
+            "fiber_g": 1.6,
+            "sodium_mg": 1.6,
+            "potassium_mg": 32.8,
+            "phosphorus_mg": 45.6,
+            "protein_g": 2.5
+          },
+          {
+            "food_name": "홑잎나물",
+            "role": "veg_side",
+            "recommended_grams": 35.0,
+            "kcal": 33.6,
+            "carb_g": 7.6,
+            "sugar_g": 1.2,
+            "fiber_g": 6.0,
+            "sodium_mg": 0.3,
+            "potassium_mg": 145.2,
+            "phosphorus_mg": 25.9,
+            "protein_g": 1.7
+          },
+          {
+            "food_name": "목이버섯",
+            "role": "veg_side",
+            "recommended_grams": 112.8,
+            "kcal": 20.3,
+            "carb_g": 7.9,
+            "sugar_g": 0.1,
+            "fiber_g": 3.8,
+            "sodium_mg": 4.5,
+            "potassium_mg": 226.7,
+            "phosphorus_mg": 21.4,
+            "protein_g": 1.2
+          }
+        ],
+        "totals": {
+          "kcal": 191.5,
+          "carb_g": 46.6,
+          "sugar_g": 1.3,
+          "fiber_g": 11.4,
+          "sodium_mg": 6.4,
+          "potassium_mg": 404.7,
+          "phosphorus_mg": 92.9,
+          "protein_g": 5.4
+        },
+        "budget_utilization_pct": {
+          "sodium_mg": 2.1,
+          "potassium_mg": 80.9,
+          "phosphorus_mg": 37.9,
+          "protein_g": 101.9
+        }
+      },
+      {
+        "set_name": "B세트 (대안 2순위: 반찬 변화)",
+        "items": [
+          {
+            "food_name": "현미밥",
+            "role": "staple",
+            "recommended_grams": 80.0,
+            "kcal": 137.6,
+            "carb_g": 31.1,
+            "sugar_g": 0.0,
+            "fiber_g": 1.6,
+            "sodium_mg": 1.6,
+            "potassium_mg": 32.8,
+            "phosphorus_mg": 45.6,
+            "protein_g": 2.5
+          },
+          {
+            "food_name": "우엉(데친것)",
+            "role": "veg_side",
+            "recommended_grams": 113.5,
+            "kcal": 59.0,
+            "carb_g": 12.9,
+            "sugar_g": 0.8,
+            "fiber_g": 6.1,
+            "sodium_mg": 5.7,
+            "potassium_mg": 240.6,
+            "phosphorus_mg": 74.9,
+            "protein_g": 2.1
+          },
+          {
+            "food_name": "도라지",
+            "role": "veg_side",
+            "recommended_grams": 35.0,
+            "kcal": 14.3,
+            "carb_g": 3.1,
+            "sugar_g": 0.4,
+            "fiber_g": 2.1,
+            "sodium_mg": 0.3,
+            "potassium_mg": 98.3,
+            "phosphorus_mg": 16.4,
+            "protein_g": 0.7
+          }
+        ],
+        "totals": {
+          "kcal": 210.9,
+          "carb_g": 47.1,
+          "sugar_g": 1.2,
+          "fiber_g": 9.8,
+          "sodium_mg": 7.6,
+          "potassium_mg": 371.7,
+          "phosphorus_mg": 136.9,
+          "protein_g": 5.3
+        },
+        "budget_utilization_pct": {
+          "sodium_mg": 2.5,
+          "potassium_mg": 74.3,
+          "phosphorus_mg": 55.9,
+          "protein_g": 100.0
+        }
+      },
+      {
+        "set_name": "C세트 (대안 3순위: 또 다른 조합)",
+        "items": [
+          {
+            "food_name": "보리밥",
+            "role": "staple",
+            "recommended_grams": 80.0,
+            "kcal": 116.8,
+            "carb_g": 26.0,
+            "sugar_g": 0.1,
+            "fiber_g": 3.4,
+            "sodium_mg": 0.8,
+            "potassium_mg": 47.2,
+            "phosphorus_mg": 53.6,
+            "protein_g": 2.7
+          },
+          {
+            "food_name": "우엉(데친것)",
+            "role": "veg_side",
+            "recommended_grams": 72.6,
+            "kcal": 37.8,
+            "carb_g": 8.2,
+            "sugar_g": 0.5,
+            "fiber_g": 3.9,
+            "sodium_mg": 3.6,
+            "potassium_mg": 153.9,
+            "phosphorus_mg": 47.9,
+            "protein_g": 1.4
+          },
+          {
+            "food_name": "목이버섯",
+            "role": "veg_side",
+            "recommended_grams": 120.0,
+            "kcal": 21.6,
+            "carb_g": 8.4,
+            "sugar_g": 0.1,
+            "fiber_g": 4.1,
+            "sodium_mg": 4.8,
+            "potassium_mg": 241.2,
+            "phosphorus_mg": 22.8,
+            "protein_g": 1.2
+          }
+        ],
+        "totals": {
+          "kcal": 176.2,
+          "carb_g": 42.6,
+          "sugar_g": 0.7,
+          "fiber_g": 11.4,
+          "sodium_mg": 9.2,
+          "potassium_mg": 442.3,
+          "phosphorus_mg": 124.3,
+          "protein_g": 5.3
+        },
+        "budget_utilization_pct": {
+          "sodium_mg": 3.0,
+          "potassium_mg": 88.5,
+          "phosphorus_mg": 50.7,
+          "protein_g": 100.0
+        }
+      }
+    ]
+  },
+  "case2_mild_dm": {
+    "status": "optimal",
+    "total_master_pool": 498,
+    "active_candidate_pool": 90,
+    "excluded_applied": [],
+    "pinned_applied": [],
+    "remaining_budget_input": {
+      "sodium_mg": 1200.0,
+      "potassium_mg": 1500.0,
+      "phosphorus_mg": 500.0,
+      "protein_g": 30.0
+    },
+    "meal_set_options": [
+      {
+        "set_name": "A세트 (추천 1순위: 영양 균형 최적)",
+        "items": [
+          {
+            "food_name": "곤드레밥",
+            "role": "staple",
+            "recommended_grams": 165.8,
+            "kcal": 205.6,
+            "carb_g": 44.4,
+            "sugar_g": 0.2,
+            "fiber_g": 7.3,
+            "sodium_mg": 14.9,
+            "potassium_mg": 38.1,
+            "phosphorus_mg": 61.3,
+            "protein_g": 3.6
+          },
+          {
+            "food_name": "강낭콩(삶은것)",
+            "role": "protein_side",
+            "recommended_grams": 77.2,
+            "kcal": 131.2,
+            "carb_g": 24.6,
+            "sugar_g": 0.0,
+            "fiber_g": 11.7,
+            "sodium_mg": 2.3,
+            "potassium_mg": 443.9,
+            "phosphorus_mg": 208.4,
+            "protein_g": 6.5
+          },
+          {
+            "food_name": "석이버섯",
+            "role": "veg_side",
+            "recommended_grams": 120.0,
+            "kcal": 198.0,
+            "carb_g": 82.2,
+            "sugar_g": 0.4,
+            "fiber_g": 73.1,
+            "sodium_mg": 7.2,
+            "potassium_mg": 483.6,
+            "phosphorus_mg": 106.8,
+            "protein_g": 14.1
+          },
+          {
+            "food_name": "홑잎나물",
+            "role": "veg_side",
+            "recommended_grams": 120.0,
+            "kcal": 115.2,
+            "carb_g": 25.9,
+            "sugar_g": 4.0,
+            "fiber_g": 20.6,
+            "sodium_mg": 1.2,
+            "potassium_mg": 498.0,
+            "phosphorus_mg": 88.8,
+            "protein_g": 5.7
+          }
+        ],
+        "totals": {
+          "kcal": 650.0,
+          "carb_g": 177.1,
+          "sugar_g": 4.6,
+          "fiber_g": 112.7,
+          "sodium_mg": 25.6,
+          "potassium_mg": 1463.6,
+          "phosphorus_mg": 465.3,
+          "protein_g": 29.9
+        },
+        "budget_utilization_pct": {
+          "sodium_mg": 2.1,
+          "potassium_mg": 97.6,
+          "phosphorus_mg": 93.1,
+          "protein_g": 99.7
+        }
+      },
+      {
+        "set_name": "B세트 (대안 2순위: 반찬 변화)",
+        "items": [
+          {
+            "food_name": "보리밥",
+            "role": "staple",
+            "recommended_grams": 172.9,
+            "kcal": 252.4,
+            "carb_g": 56.1,
+            "sugar_g": 0.1,
+            "fiber_g": 7.3,
+            "sodium_mg": 1.7,
+            "potassium_mg": 102.0,
+            "phosphorus_mg": 115.8,
+            "protein_g": 5.9
+          },
+          {
+            "food_name": "강낭콩",
+            "role": "protein_side",
+            "recommended_grams": 49.0,
+            "kcal": 84.3,
+            "carb_g": 15.9,
+            "sugar_g": 0.0,
+            "fiber_g": 6.9,
+            "sodium_mg": 0.0,
+            "potassium_mg": 357.7,
+            "phosphorus_mg": 137.7,
+            "protein_g": 4.3
+          },
+          {
+            "food_name": "석이버섯",
+            "role": "veg_side",
+            "recommended_grams": 120.0,
+            "kcal": 198.0,
+            "carb_g": 82.2,
+            "sugar_g": 0.4,
+            "fiber_g": 73.1,
+            "sodium_mg": 7.2,
+            "potassium_mg": 483.6,
+            "phosphorus_mg": 106.8,
+            "protein_g": 14.1
+          },
+          {
+            "food_name": "홑잎나물",
+            "role": "veg_side",
+            "recommended_grams": 120.0,
+            "kcal": 115.2,
+            "carb_g": 25.9,
+            "sugar_g": 4.0,
+            "fiber_g": 20.6,
+            "sodium_mg": 1.2,
+            "potassium_mg": 498.0,
+            "phosphorus_mg": 88.8,
+            "protein_g": 5.7
+          }
+        ],
+        "totals": {
+          "kcal": 649.9,
+          "carb_g": 180.1,
+          "sugar_g": 4.5,
+          "fiber_g": 107.9,
+          "sodium_mg": 10.1,
+          "potassium_mg": 1441.3,
+          "phosphorus_mg": 449.1,
+          "protein_g": 30.0
+        },
+        "budget_utilization_pct": {
+          "sodium_mg": 0.8,
+          "potassium_mg": 96.1,
+          "phosphorus_mg": 89.8,
+          "protein_g": 100.0
+        }
+      },
+      {
+        "set_name": "C세트 (대안 3순위: 또 다른 조합)",
+        "items": [
+          {
+            "food_name": "곤드레밥",
+            "role": "staple",
+            "recommended_grams": 184.3,
+            "kcal": 228.5,
+            "carb_g": 49.4,
+            "sugar_g": 0.3,
+            "fiber_g": 8.1,
+            "sodium_mg": 16.6,
+            "potassium_mg": 42.4,
+            "phosphorus_mg": 68.2,
+            "protein_g": 4.1
+          },
+          {
+            "food_name": "강낭콩",
+            "role": "protein_side",
+            "recommended_grams": 102.7,
+            "kcal": 176.6,
+            "carb_g": 33.3,
+            "sugar_g": 0.0,
+            "fiber_g": 14.5,
+            "sodium_mg": 0.0,
+            "potassium_mg": 749.7,
+            "phosphorus_mg": 288.6,
+            "protein_g": 9.0
+          },
+          {
+            "food_name": "석이버섯",
+            "role": "veg_side",
+            "recommended_grams": 120.0,
+            "kcal": 198.0,
+            "carb_g": 82.2,
+            "sugar_g": 0.4,
+            "fiber_g": 73.1,
+            "sodium_mg": 7.2,
+            "potassium_mg": 483.6,
+            "phosphorus_mg": 106.8,
+            "protein_g": 14.1
+          },
+          {
+            "food_name": "취나물",
+            "role": "veg_side",
+            "recommended_grams": 120.0,
+            "kcal": 46.8,
+            "carb_g": 9.3,
+            "sugar_g": 0.1,
+            "fiber_g": 8.3,
+            "sodium_mg": 14.4,
+            "potassium_mg": 144.0,
+            "phosphorus_mg": 25.2,
+            "protein_g": 2.8
+          }
+        ],
+        "totals": {
+          "kcal": 649.9,
+          "carb_g": 174.2,
+          "sugar_g": 0.8,
+          "fiber_g": 104.0,
+          "sodium_mg": 38.2,
+          "potassium_mg": 1419.7,
+          "phosphorus_mg": 488.8,
+          "protein_g": 30.0
+        },
+        "budget_utilization_pct": {
+          "sodium_mg": 3.2,
+          "potassium_mg": 94.6,
+          "phosphorus_mg": 97.8,
+          "protein_g": 100.0
+        }
+      }
+    ]
+  }
+}

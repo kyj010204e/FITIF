@@ -1,0 +1,6 @@
+"feature","VIF","status"
+"baseline_egfr",1.314,"PASS (< 5)"
+"delta_t_days",1.019,"PASS (< 5)"
+"f4_drug_pk_load",1.942,"PASS (< 5)"
+"f5_oct2_nsaid_score",2.128,"PASS (< 5)"
+"f9_hemodynamic_load",1.025,"PASS (< 5)"

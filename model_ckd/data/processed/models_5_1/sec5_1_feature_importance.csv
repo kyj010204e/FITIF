@@ -1,0 +1,13 @@
+﻿feature,xgb_reg_importance,xgb_cls_importance
+f1_glycemic_cv,0.0555,0.1566
+total_renal_burden_index,0.0084,0.1126
+f3_tir_out_rate,0.2188,0.1069
+f2_glycemic_iauc,0.0669,0.0844
+f4_drug_pk_load,0.0072,0.0782
+f6_sodium_excess,0.1036,0.0777
+f5_oct2_nsaid_score,0.0081,0.0751
+f9_hemodynamic_load,0.0079,0.0737
+f8_protein_phos_load,0.0105,0.0709
+baseline_egfr,0.0321,0.0676
+f7_potassium_load,0.4781,0.054
+delta_t_days,0.003,0.0424
