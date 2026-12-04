@@ -164,9 +164,10 @@ class ChatRagIntegrationTests(unittest.TestCase):
         self.model.side_effect = [io.StringIO(json.dumps({"message": {
             "content": '{"name":"read_glucose","arguments":{"member_id":902}}'}}))]
         with patch("backend.measurement_tools.load_summary") as lookup:
-            response = self.request(use_health_tools=True)
+            response = self.request(use_health_tools=True, messages=[
+                {"role": "user", "content": "제 혈당 7일 기록을 보여 주세요."}])
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["evidence_status"], "insufficient_evidence")
+        self.assertEqual(response.json()["evidence_status"], "not_applicable")
         self.assertEqual(response.json()["tool_results"][0]["status"], "invalid_request")
         lookup.assert_not_called()
         self.assertEqual(self.model.call_count, 1)
@@ -184,12 +185,61 @@ class ChatRagIntegrationTests(unittest.TestCase):
                 self.model.reset_mock()
                 self.model.side_effect = [io.StringIO(json.dumps({"message": {"content": content}}))]
                 with patch("backend.routers.gemma_chat.execute_tool") as tool:
-                    response = self.request(use_health_tools=True)
+                    response = self.request(use_health_tools=True, messages=[
+                        {"role": "user", "content": "제 혈당 7일 기록을 보여 주세요."}])
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()["tool_results"],
                                  [{"name": "measurement_tool", "status": "invalid_request"}])
                 tool.assert_not_called()
                 self.model.assert_called_once()
+
+    def test_small_talk_uses_gemma_without_rag_or_measurement_planner(self):
+        with patch("backend.routers.gemma_chat.call_ollama", return_value="반갑습니다.") as model, \
+                patch("backend.routers.gemma_chat.load_patient_context") as patient, \
+                patch("backend.routers.gemma_chat.planned_measurement") as planner:
+            result = self.request(use_health_tools=True, messages=[
+                {"role": "user", "content": "안녕하세요!"}]).json()
+        self.assertEqual(result["answer"], "반갑습니다.")
+        self.assertEqual(result["evidence_status"], "not_applicable")
+        self.assertEqual(result["citations"], [])
+        model.assert_called_once()
+        patient.assert_not_called()
+        planner.assert_not_called()
+
+    def test_health_question_with_greeting_and_health_follow_up_do_not_bypass_evidence(self):
+        for messages in (
+            [{"role": "user", "content": "안녕하세요. 혈당이 높으면 약을 늘려도 되나요?"}],
+            [{"role": "user", "content": "혈당이 높아요."},
+             {"role": "assistant", "content": "확인된 근거가 부족합니다."},
+             {"role": "user", "content": "그럼 어떻게 해야 돼요?"}],
+        ):
+            with self.subTest(messages=messages):
+                result = self.request(use_health_tools=True, messages=messages).json()
+                self.assertEqual(result["evidence_status"], "insufficient_evidence")
+                self.assertEqual(result["citations"], [])
+        self.model.assert_not_called()
+
+    def test_emergency_and_missing_or_wrong_measurement_never_reach_storage(self):
+        texts = (
+            ("가슴이 아프고 숨이 차요. 혈압 기록도 보여 주세요.", "119"),
+            ("혈압 120/80을 2025-01-01T00:00:00Z 기록으로 저장해 주세요.", "단위"),
+            ("혈압 120/80 mmHg를 어제 측정한 기록으로 저장해 주세요.", "시각"),
+            ("혈압 130/90 mmHg 말고 120/80으로 2025-01-01T00:00:00Z 기록 저장해 주세요.", "시각"),
+            ("혈당 110 mg/dL와 혈압 120/80 mmHg를 2025-01-01T00:00:00Z에 재서 저장해 주세요.", "하나씩"),
+            ("체온 37.2도를 2025-01-01T00:00:00Z에 재서 저장해 주세요.", "저장하지"),
+        )
+        with patch("backend.routers.gemma_chat.execute_tool") as tool:
+            for text, answer in texts:
+                self.assertIn(answer, self.request(use_health_tools=True, messages=[
+                    {"role": "user", "content": text}]).json()["answer"])
+            self.model.assert_not_called()
+            mock = {"name": "record_blood_pressure", "arguments": {
+                "systolic": 130, "diastolic": 80, "unit": "mmHg", "measured_at": "2025-01-01T00:00:00Z"}}
+            self.model.return_value = io.StringIO(json.dumps({"message": {"content": json.dumps(mock)}}))
+            result = self.request(use_health_tools=True, messages=[{"role": "user", "content":
+                "혈압 120/80 mmHg를 2025-01-01T00:00:00Z에 측정한 기록으로 저장해 주세요."}]).json()
+            self.assertEqual(result["tool_results"][0]["status"], "invalid_request")
+            tool.assert_not_called()
 
     def test_model_write_proposes_only_and_separate_authenticated_confirmation_saves(self):
         proposal = {"name": "record_blood_pressure", "arguments": {

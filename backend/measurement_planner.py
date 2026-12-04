@@ -2,8 +2,10 @@
 
 import json
 import re
+from datetime import datetime
+from decimal import Decimal
 
-from .measurement_tools import READS, ToolCall, service_read_args
+from .measurement_tools import GlucoseArgs, PressureArgs, READS, ToolCall, service_read_args
 
 
 MAX_PRIOR_USER_TURNS = 2
@@ -18,6 +20,7 @@ _MEASUREMENT = re.compile(rf"혈당|혈압|혈땅|바압|수치|단위|측정|�
 _NEGATED = re.compile(
     r"(?:저장|기록|입력|추가|조회)[^.!?\n]{0,18}(?:하지\s*마|하지\s*말|안\s*해|안\s*할|하지\s*않)"
     r"|(?:기록|저장|입력|추가|조회)\s*(?:마세요|말아\s*줘|말고|마(?:\s|[.!?,…]|$))"
+    r"|안\s*(?:저장|기록|조회)\s*(?:해|할|됐)"
     r"|\b(?:do not|don't|never)\s+(?:save|record|log|look up)\b", re.I,
 )
 _UNCERTAIN = re.compile(
@@ -35,6 +38,22 @@ _EXCLUDED_SERIES = re.compile(
     rf"(?:혈압|(?:수동\s*)?혈당|{_CGM_TOKEN}|연속\s*혈당)\s*(?:은|는|도)?\s*말고", re.I,
 )
 _LOOKUP = re.compile(r"조회|보여|통계|기록|평균|건수|\b(?:read|show|average|count)\b", re.I)
+_UNSUPPORTED_METRIC = re.compile(r"맥박|심박|호흡\s*수|체온|몸무게|체중|식단|식사\s*(?:시각|시간|기록)|"
+                                 r"운동\s*(?:기록|시간|강도)|수면|복약|증상")
+_CLINICAL = re.compile(r"의료|근거|권고|정상|위험|관리|괜찮|건강|원인|이유|약|진단|치료|"
+                       r"증상|운동|식단|수면|설명|어떻게|어떠|어때|좋을|좋은|뭐예|무슨|"
+                       r"\b(?:normal|safe|treat|why|should|advice)\b", re.I)
+_WHEN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})")
+_GLUCOSE_UNIT = r"mg\s*/\s*dL"
+_PRESSURE_UNIT = r"mm\s*Hg"
+_GLUCOSE_VALUE = re.compile(rf"(?<![\d.\-+])([0-9]+(?:\.[0-9]+)?)\s*{_GLUCOSE_UNIT}(?![A-Za-z0-9_])", re.I)
+_PRESSURE_VALUE = re.compile(rf"(?<![\d.\-+])([0-9]+)\s*/\s*([0-9]+)\s*{_PRESSURE_UNIT}(?![A-Za-z0-9_])", re.I)
+_GLUCOSE_CONTEXT = {
+    "fasting": re.compile(r"공복|\bfasting\b", re.I),
+    "before_meal": re.compile(r"식전|식사\s*전|\bbefore meal\b", re.I),
+    "after_meal": re.compile(r"식후|식사\s*후|\bafter meal\b", re.I),
+    "bedtime": re.compile(r"취침\s*전|자기\s*전|\bbedtime\b", re.I),
+}
 
 
 def input_disposition(text):
@@ -65,6 +84,59 @@ def _read_scope(text):
         source = "cgm" if cgm and not manual else "manual_glucose" if manual and not cgm else None
         return "read_glucose", source
     return None
+
+
+def is_measurement_request(text, history):
+    follow_up = _FOLLOW_UP.search(text) and any(_read_scope(turn) is not None for turn in history)
+    return bool((_LOOKUP.search(text) or _WRITE.search(text) or _PERIOD.search(text))
+                and (_MEASUREMENT.search(text) or _read_scope(text) or _UNSUPPORTED_METRIC.search(text) or follow_up))
+
+
+def unsupported_measurement_read(text):
+    return bool(_LOOKUP.search(text) and _UNSUPPORTED_METRIC.search(text) and not _read_scope(text)
+                and not needs_medical_evidence(text))
+
+
+def needs_medical_evidence(text):
+    return bool(_CLINICAL.search(text))
+
+
+def write_disposition(text):
+    if not _WRITE.search(text):
+        return None
+    if _UNSUPPORTED_METRIC.search(text) or _CGM.search(text):
+        return "unsupported_measurement"
+    scope = _read_scope(text)
+    if scope is not None and scope[0] == "summarize_measurements":
+        return "separate_measurements"
+    if scope is not None:
+        if re.search(r"말고|아니라|정정|대신|\binstead\b", text, re.I):
+            return "clarification_required"
+        values = _PRESSURE_VALUE if scope[0] == "read_blood_pressure" else _GLUCOSE_VALUE
+        if len(_WHEN.findall(text)) != 1 or len(values.findall(text)) != 1:
+            return "clarification_required"
+    return None
+
+
+def _verify_stated_write(call, text):
+    scope = _read_scope(text)
+    times = _WHEN.findall(text)
+    if scope is None or write_disposition(text) is not None or len(times) != 1:
+        raise ValueError("Write needs one explicit reading and timestamp")
+    if scope[0] == "read_glucose" and call.name == "record_glucose":
+        args = GlucoseArgs.model_validate(call.arguments)
+        contexts = [name for name, pattern in _GLUCOSE_CONTEXT.items() if pattern.search(text)]
+        if (Decimal(_GLUCOSE_VALUE.findall(text)[0]) != args.value or len(contexts) > 1
+                or args.context != (contexts[0] if contexts else "unknown")):
+            raise ValueError("Glucose proposal differs from the stated reading")
+    elif scope[0] == "read_blood_pressure" and call.name == "record_blood_pressure":
+        args = PressureArgs.model_validate(call.arguments)
+        if tuple(map(int, _PRESSURE_VALUE.findall(text)[0])) != (args.systolic, args.diastolic):
+            raise ValueError("Blood pressure proposal differs from the stated reading")
+    else:
+        raise ValueError("Proposed tool does not match the stated measurement")
+    if datetime.fromisoformat(times[0]) != args.measured_at:
+        raise ValueError("Proposed timestamp differs from the stated measurement time")
 
 
 def prior_user_turns(messages):
@@ -99,6 +171,7 @@ def constrain_call(call, text, history):
     if call.name not in READS:
         if not _WRITE.search(text):
             raise ValueError("latest user message does not request a write")
+        _verify_stated_write(call, text)
         return call
 
     # Validate the whole untrusted argument object before applying request scope.

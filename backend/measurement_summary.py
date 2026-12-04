@@ -18,7 +18,7 @@ MAX_WINDOW_ROWS = 50000
 
 def summarize_window(rows, fields, *, start, end):
     ordered = sorted(
-        (row for row in rows if start <= row["measured_at"] < end),
+        (row for row in rows if row["measured_at"] is not None and start <= row["measured_at"] < end),
         key=lambda row: (row["measured_at"], row["reading_id"]),
     )
     result = {}

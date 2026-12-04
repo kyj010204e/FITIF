@@ -41,7 +41,7 @@ def list_records(series, member_id, limit, *, start=None, before=None, include_n
             f"SELECT {', '.join(columns)} FROM {series.table} WHERE member_id = %s "
             "AND (%s::timestamptz IS NULL OR measured_at >= %s::timestamptz) "
             "AND (%s::timestamptz IS NULL OR measured_at < %s::timestamptz) "
-            "ORDER BY measured_at DESC, reading_id DESC LIMIT %s",
+            "ORDER BY measured_at DESC NULLS LAST, reading_id DESC LIMIT %s",
             (member_id, start, start, before, before, limit),
         )
         return [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
