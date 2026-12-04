@@ -1,0 +1,125 @@
+.profile-page {
+  display: grid;
+  gap: 22px;
+  padding: 22px clamp(16px, 5vw, 24px) 30px;
+}
+
+.profile-page h1,
+.profile-page h2,
+.profile-page p {
+  margin: 0;
+}
+
+.profile-page h1 {
+  font-size: 28px;
+  line-height: 1.3;
+}
+
+.profile-page h2 {
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+.profile-page__account {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 16px;
+  border: 1px solid var(--fitif-border);
+  border-radius: 18px;
+  background: var(--fitif-white);
+}
+
+.profile-page__avatar {
+  display: grid;
+  flex: 0 0 52px;
+  height: 52px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--fitif-primary-light);
+  color: var(--fitif-primary);
+}
+
+.profile-page__identity {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.profile-page__identity h2 {
+  font-size: 21px;
+}
+
+.profile-page__identity dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 6px 0 0;
+  color: var(--fitif-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.profile-page__identity dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.profile-page__shortcuts ul {
+  margin: 9px 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--fitif-border);
+  border-radius: 16px;
+  background: var(--fitif-white);
+}
+
+.profile-page__shortcuts li + li {
+  border-top: 1px solid var(--fitif-border);
+}
+
+.profile-page__shortcuts a,
+.profile-page__session button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.profile-page__shortcuts a svg {
+  flex: none;
+  color: var(--fitif-primary);
+}
+
+.profile-page__shortcuts a svg:last-child {
+  margin-inline-start: auto;
+}
+
+.profile-page__session button {
+  justify-content: center;
+  width: 100%;
+  border: 1px solid var(--fitif-border);
+  background: var(--fitif-white);
+  color: var(--fitif-danger);
+  cursor: pointer;
+}
+
+.profile-page__session button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.profile-page__session p {
+  margin-top: 8px;
+  color: var(--fitif-danger);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.profile-page :is(a, button):focus-visible {
+  outline: 2px solid var(--fitif-primary);
+  outline-offset: 2px;
+}
