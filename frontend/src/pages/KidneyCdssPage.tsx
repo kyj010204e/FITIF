@@ -1,3 +1,4 @@
+import { RECORDS_CHANGED } from "../measurementApi";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useAuth } from "../auth/AuthProvider";
@@ -89,38 +90,95 @@ function getAIndex(uacr: number): number {
   return 2;
 }
 
-function simplifyAlertText(alert: DrugAlert): { title: string; badge: string; reason: string; guide: string; removableKeyword?: string } {
+function simplifyAlertText(alert: DrugAlert): { title: string; badge: string; reason: string; guide: string; removableKeywords: string[]; isCritical?: boolean } {
   const rawIng = alert.ingredient ?? "";
+  const rawSev = alert.severity ?? "";
+  const isCrit = /CONTRAINDICATED|금기|고위험|3제|HOLD/i.test(`${rawSev} ${rawIng}`);
+  if (/3제 병용/i.test(rawIng)) {
+    return {
+      title: rawIng,
+      badge: "3제 병용 금기",
+      reason: alert.mechanism ?? "혈압약·이뇨제·소염진통제 3제 병용은 급성 신손상(AKI) 고위험 조합입니다.",
+      guide: alert.action ?? "소염진통제 복용을 즉시 중단하고 의사·약사와 상의하세요.",
+      removableKeywords: ["이부프로펜", "나프록센", "록소프로펜", "세레콕시브", "아세클로페낙", "디클로페낙", "nsaid", "ibuprofen", "naproxen"],
+      isCritical: true,
+    };
+  }
+  if (/동일 계열 중복/i.test(rawIng)) {
+    const colonPart = rawIng.includes(":") ? rawIng.split(":").slice(1).join(":") : rawIng;
+    const matchedDrugs = colonPart
+      .replace(/[()]/g, "")
+      .split("+")
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2);
+    return {
+      title: rawIng,
+      badge: "동일 계열 중복",
+      reason: alert.mechanism ?? "같은 계열의 약물이 2종 이상 중복되어 부작용·신장 부담 위험이 커집니다.",
+      guide: alert.action ?? "중복 복용 여부를 의사·약사와 즉시 확인하세요.",
+      removableKeywords: matchedDrugs.length > 0 ? [matchedDrugs[matchedDrugs.length - 1]] : [],
+      isCritical: true,
+    };
+  }
+  if (/식약처 병용금기|2제 병용|고칼륨 병용/i.test(rawIng)) {
+    const tokens = rawIng
+      .replace(/식약처 병용금기|2제 병용 주의|고칼륨 병용 주의/g, "")
+      .split(/[(),+\/\s]+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2);
+    return {
+      title: rawIng,
+      badge: isCrit ? "병용 금기" : "병용 주의",
+      reason: alert.mechanism ?? "함께 복용 시 신장 부담이나 부작용 위험이 커지는 조합입니다.",
+      guide: alert.action ?? "복용 조정 여부를 의사·약사와 상의하세요.",
+      removableKeywords: /소염진통/i.test(rawIng)
+        ? ["이부프로펜", "나프록센", "록소프로펜", "세레콕시브", "nsaid", "ibuprofen"]
+        : /칼륨보존|스피로노락톤/i.test(rawIng)
+          ? ["스피로노락톤", "spironolactone", "알닥톤", "염화칼륨", "칼륨"]
+          : tokens,
+      isCritical: isCrit,
+    };
+  }
   if (/metformin|메트포르민/i.test(rawIng)) {
     return {
       title: "메트포르민 (혈당약)",
       badge: "용량 주의",
       reason: "콩팥 여과력이 낮아지면 몸에 약 성분이 쌓여 피로·구토(젖산산증) 위험이 커집니다.",
       guide: "하루 최대 1,000mg 이하로 감량하는지 주치의와 확인하고 3개월마다 피검사를 받으세요.",
+      removableKeywords: ["메트포르민", "metformin"],
     };
   }
-  if (/nsaid|소염진통|이부프로펜|나프록센|록소프로펜/i.test(rawIng)) {
+  if (/nsaid|소염진통|이부프로펜|나프록센|록소프로펜|세레콕시브|아세클로페낙|디클로페낙/i.test(rawIng)) {
     return {
       title: "소염진통제 (이부프로펜 등)",
       badge: "복용 주의",
       reason: "콩팥으로 들어가는 혈관을 수축시켜 일시적으로 여과력을 떨어뜨릴 수 있습니다.",
       guide: "임의로 연속 복용하지 마시고, 통증 시 아세트아미노펜 등 대체약을 약사·의사와 상의하세요.",
-      removableKeyword: "이부프로펜",
+      removableKeywords: [
+        "이부프로펜", "나프록센", "록소프로펜", "세레콕시브", "아세클로페낙", "디클로페낙",
+        "멜록시캄", "소염진통", "nsaid", "ibuprofen", "naproxen", "loxoprofen", "celecoxib",
+      ],
     };
   }
-  if (/칼륨/i.test(rawIng)) {
+  if (/칼륨|potassium/i.test(rawIng)) {
     return {
       title: rawIng,
       badge: "고칼륨 주의",
       reason: "콩팥에서 칼륨 배출이 느려진 상태라 영양제 칼륨이 더해지면 심장 두근거림을 유발할 수 있습니다.",
       guide: "칼륨이 든 영양제는 잠시 중단하고, 오늘 식사에서도 국물과 생채소를 줄이세요.",
+      removableKeywords: ["칼륨", "potassium"],
     };
   }
+  const tokens = rawIng
+    .split(/[(),+\/\s]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !["복용", "성분", "주의", "병용", "금기", "위험", "영양제"].includes(t));
   return {
     title: rawIng || "복용 성분 주의",
     badge: "주의",
     reason: alert.mechanism ?? "콩팥 부담을 높일 수 있는 성분입니다.",
     guide: alert.action ?? "복용량 조절 여부를 전문가와 상의하세요.",
+    removableKeywords: tokens.length > 0 ? tokens : (rawIng.trim() ? [rawIng.trim()] : []),
   };
 }
 
@@ -144,18 +202,66 @@ function getActionGuide(gIdx: number, delta: number, hasNsaid: boolean, totalK: 
   return lines;
 }
 
+const MODEL_FEATURE_FIELDS: Array<{
+  key: string;
+  label: string;
+  step: string;
+  autoHint?: string;
+}> = [
+  { key: "delta_t_days", label: "예측 기간 (일)", step: "1" },
+  { key: "f1_glycemic_cv", label: "혈당 변동성 CV", step: "0.1", autoHint: "혈당 자동" },
+  { key: "f2_glycemic_iauc", label: "혈당 스파이크 iAUC", step: "0.1", autoHint: "혈당 자동" },
+  { key: "f3_tir_out_rate", label: "혈당 목표 이탈률", step: "0.01", autoHint: "혈당 자동" },
+  { key: "f4_drug_pk_load", label: "약물 신장 배설 부담", step: "0.01", autoHint: "약물 자동" },
+  { key: "f5_oct2_nsaid_score", label: "소염진통제·OCT2", step: "0.01", autoHint: "약물 자동" },
+  { key: "f6_sodium_excess", label: "나트륨 과다 지수", step: "0.01", autoHint: "식단 자동" },
+  { key: "f7_potassium_load", label: "칼륨 부하 지수", step: "0.01", autoHint: "식단 자동" },
+  { key: "f8_protein_phos_load", label: "단백질·인 부하", step: "0.01", autoHint: "식단 자동" },
+  { key: "f9_hemodynamic_load", label: "혈압·혈역학 부담", step: "0.01", autoHint: "혈압 자동" },
+  { key: "total_renal_burden_index", label: "종합 신장 부담 지수", step: "0.01" },
+];
+
+const DEFAULT_MODEL_FEATURES: Record<string, string> = {
+  delta_t_days: "90",
+  f1_glycemic_cv: "24",
+  f2_glycemic_iauc: "65",
+  f3_tir_out_rate: "0.15",
+  f4_drug_pk_load: "0.25",
+  f5_oct2_nsaid_score: "0.15",
+  f6_sodium_excess: "0.85",
+  f7_potassium_load: "0.45",
+  f8_protein_phos_load: "0.65",
+  f9_hemodynamic_load: "0.35",
+  total_renal_burden_index: "0.72",
+};
+
 export default function KidneyCdssPage() {
   const { token } = useAuth();
   const [baselineEgfr, setBaselineEgfr] = useState("50");
-  const [weightKg, setWeightKg] = useState("68");
-  const [uacrMgG, setUacrMgG] = useState("45");
+  const [weightKg, setWeightKg] = useState("");
+  const [uacrMgG, setUacrMgG] = useState("");
+  const [modelFeatures, setModelFeatures] = useState<Record<string, string>>(DEFAULT_MODEL_FEATURES);
+  const [featureSources, setFeatureSources] = useState<Record<string, string>>({});
+  const [recentGlucose, setRecentGlucose] = useState("");
+  const [recentSbp, setRecentSbp] = useState("");
   const [drugsText, setDrugsText] = useState("");
   const [supplementText, setSupplementText] = useState("");
   const [savedSupplements, setSavedSupplements] = useState<SavedSupplement[]>([]);
   const [savingSupp, setSavingSupp] = useState(false);
+  const [selectedMealType, setSelectedMealType] = useState<"breakfast" | "lunch" | "dinner">("dinner");
+  const [todayMeals, setTodayMeals] = useState<Array<{
+    log_id: number;
+    food_name: string;
+    meal_type: string;
+    calories_kcal?: number;
+    protein_g?: number;
+    sodium_mg?: number;
+    potassium_mg?: number;
+    phosphorus_mg?: number;
+  }>>([]);
 
   const [selectedSetIdx, setSelectedSetIdx] = useState<number | null>(null);
-  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(true);
   const [seniorLargeText, setSeniorLargeText] = useState(true);
   const [excludedFoods, setExcludedFoods] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -173,6 +279,8 @@ export default function KidneyCdssPage() {
       uacr?: string;
       drugs?: string;
       supps?: SavedSupplement[];
+      replaceOnlyIdx?: number;
+      preserveIdx?: number;
     }
   ) => {
     if (!token) return;
@@ -189,10 +297,23 @@ export default function KidneyCdssPage() {
     setError(null);
     try {
       const payload = {
-        patient_features: {
-          baseline_egfr: Number(egfrVal),
-          delta_t_days: 90.0,
-        },
+        patient_features: (() => {
+          const basePf: Record<string, number> = {
+            baseline_egfr: Number(egfrVal || 90),
+            delta_t_days: 90.0,
+          };
+          const gNum = Number(recentGlucose);
+          if (recentGlucose.trim() && Number.isFinite(gNum) && gNum > 0) {
+            basePf.f1_glycemic_cv = gNum > 180 ? 32 : gNum > 140 ? 22 : 16;
+            basePf.f2_glycemic_iauc = Math.max(10, Math.round((gNum - 90) * 0.9));
+            basePf.f3_tir_out_rate = gNum > 180 ? Math.min(1, Math.round(((gNum - 140) / 140) * 100) / 100) : gNum < 70 ? 0.35 : 0.05;
+          }
+          const sbpNum = Number(recentSbp);
+          if (recentSbp.trim() && Number.isFinite(sbpNum) && sbpNum > 0) {
+            basePf.f9_hemodynamic_load = Math.round(Math.min(2.0, Math.max(0.1, (sbpNum - 100.0) / 60.0)) * 1000) / 1000;
+          }
+          return basePf;
+        })(),
         weight_kg: Number(weightVal),
         uacr_mg_g: Number(uacrVal || 45),
         drug_tokens: drugsVal.split(",").map((s) => s.trim()).filter(Boolean),
@@ -209,8 +330,49 @@ export default function KidneyCdssPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `API 오류 (${res.status})`);
-      setResult(data);
-      setSelectedSetIdx(null);
+      const incomingSets = data?.diet?.meal_set_options ?? data?.diet?.meal_sets ?? [];
+      const prevSets = result?.diet?.meal_set_options ?? result?.diet?.meal_sets ?? [];
+
+      if (
+        overrideParams?.replaceOnlyIdx !== undefined &&
+        prevSets.length > overrideParams.replaceOnlyIdx &&
+        incomingSets.length > 0
+      ) {
+        const targetIdx = overrideParams.replaceOnlyIdx;
+        const replacement = incomingSets[targetIdx] ?? incomingSets[0];
+        const mergedSets = prevSets.map((s, i) =>
+          i === targetIdx
+            ? { ...replacement, set_name: s.set_name || replacement.set_name }
+            : s
+        );
+        setResult({
+          ...data,
+          diet: { ...data.diet, meal_set_options: mergedSets, meal_sets: mergedSets },
+        });
+        if (selectedSetIdx === targetIdx) {
+          setSelectedSetIdx(null);
+        }
+      } else if (
+        overrideParams?.preserveIdx !== undefined &&
+        prevSets.length > overrideParams.preserveIdx &&
+        incomingSets.length > 0
+      ) {
+        const keepIdx = overrideParams.preserveIdx;
+        let cursor = 0;
+        const mergedSets = prevSets.map((s, i) => {
+          if (i === keepIdx) return s;
+          const nextItem = incomingSets[cursor] ?? incomingSets[0];
+          cursor += 1;
+          return { ...nextItem, set_name: s.set_name || nextItem.set_name };
+        });
+        setResult({
+          ...data,
+          diet: { ...data.diet, meal_set_options: mergedSets, meal_sets: mergedSets },
+        });
+      } else {
+        setResult(data);
+        setSelectedSetIdx(null);
+      }
       if (overrideParams?.supps) {
         setSavedSupplements(overrideParams.supps);
       } else if (Array.isArray(data.saved_supplements)) {
@@ -227,27 +389,109 @@ export default function KidneyCdssPage() {
   };
 
   useEffect(() => {
-    if (!token || autoRanRef.current) return;
-    autoRanRef.current = true;
-    fetch("/api/kidney/context", {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(async (res) => (res.ok ? res.json() : null))
-      .then((ctx) => {
-        const nextEgfr = ctx?.patient_features?.baseline_egfr != null ? String(ctx.patient_features.baseline_egfr) : baselineEgfr;
-        const nextUacr = ctx?.uacr_mg_g != null ? String(ctx.uacr_mg_g) : uacrMgG;
-        const nextDrugs = Array.isArray(ctx?.drug_tokens) && ctx.drug_tokens.length > 0 ? ctx.drug_tokens.join(", ") : drugsText;
-        const nextSupps = Array.isArray(ctx?.saved_supplements) ? ctx.saved_supplements : [];
-        setBaselineEgfr(nextEgfr);
-        setUacrMgG(nextUacr);
-        setDrugsText(nextDrugs);
-        setSavedSupplements(nextSupps);
-        runEvaluate([], { egfr: nextEgfr, uacr: nextUacr, drugs: nextDrugs, supps: nextSupps });
+    if (!token) return;
+    const syncContextFromDb = () => {
+      fetch("/api/kidney/context", {
+        headers: { Authorization: `Bearer ${token}` },
       })
-      .catch(() => {
-        runEvaluate([]);
-      });
+        .then(async (res) => (res.ok ? res.json() : null))
+        .then((ctx) => {
+          if (!ctx) return;
+          const pf = ctx?.patient_features ?? {};
+          const src = ctx?.sources ?? {};
+          const st = ctx?.stats ?? {};
+          if (src.egfr && src.egfr !== "default" && pf.baseline_egfr != null) {
+            setBaselineEgfr(String(Math.round(Number(pf.baseline_egfr) * 10) / 10));
+          }
+          if (src.drugs && src.drugs !== "default" && Array.isArray(ctx?.drug_tokens) && ctx.drug_tokens.length > 0) {
+            setDrugsText(ctx.drug_tokens.join(", "));
+          }
+          if (st.latest_glucose != null) {
+            setRecentGlucose(String(Math.round(Number(st.latest_glucose))));
+          } else if (st.mean_glucose != null) {
+            setRecentGlucose(String(Math.round(Number(st.mean_glucose))));
+          }
+          if (st.latest_sbp != null) {
+            setRecentSbp(String(Math.round(Number(st.latest_sbp))));
+          }
+          const nextSupps = Array.isArray(ctx?.saved_supplements) ? ctx.saved_supplements : [];
+          setSavedSupplements(nextSupps);
+          if (ctx?.sources && typeof ctx.sources === "object") {
+            setFeatureSources(ctx.sources);
+          }
+          setModelFeatures((prev) => {
+            const next = { ...prev };
+            for (const f of MODEL_FEATURE_FIELDS) {
+              if (pf[f.key] != null) {
+                const rawVal = Number(pf[f.key]);
+                next[f.key] = f.key === "delta_t_days" && rawVal <= 1 ? "90" : String(Math.round(rawVal * 100) / 100);
+              }
+            }
+            return next;
+          });
+        })
+        .catch(() => {});
+
+      fetch("/api/kidney/meals/today", {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then(async (res) => (res.ok ? res.json() : null))
+        .then((mData) => {
+          if (Array.isArray(mData?.items)) setTodayMeals(mData.items);
+        })
+        .catch(() => {});
+    };
+
+    syncContextFromDb();
+    window.addEventListener(RECORDS_CHANGED, syncContextFromDb);
+    window.addEventListener("focus", syncContextFromDb);
+    return () => {
+      window.removeEventListener(RECORDS_CHANGED, syncContextFromDb);
+      window.removeEventListener("focus", syncContextFromDb);
+    };
   }, [token]);
+
+  const handleSelectMealSet = async (setItem: any, idx: number) => {
+    if (selectedSetIdx === idx) {
+      setSelectedSetIdx(null);
+      return;
+    }
+    setSelectedSetIdx(idx);
+    if (!token) return;
+    try {
+      const foodNames = Array.isArray(setItem?.items)
+        ? setItem.items.map((f: any) => f.food_name).filter(Boolean).join(", ")
+        : "";
+      const mealLabel = (foodNames || setItem?.set_name || "추천 식단").slice(0, 110);
+      const totals = setItem?.totals || {};
+      const res = await fetch("/api/kidney/meals/log", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          meal_label: mealLabel,
+          meal_type: selectedMealType,
+          calories_kcal: Number(totals.kcal ?? 0),
+          protein_g: Number(totals.protein_g ?? 0),
+          sodium_mg: Number(totals.sodium_mg ?? 0),
+          potassium_mg: Number(totals.potassium_mg ?? 0),
+          phosphorus_mg: Number(totals.phosphorus_mg ?? 0),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(typeof data?.detail === "string" ? data.detail : "식단 DB 기록에 실패했습니다.");
+      }
+      if (Array.isArray(data?.items)) {
+        setTodayMeals(data.items);
+      }
+      await runEvaluate(excludedFoods, { preserveIdx: idx });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "식단 DB 기록 중 오류가 발생했습니다.");
+    }
+  };
 
   const handleSaveSupplementToDb = async () => {
     if (!token || !supplementText.trim() || savingSupp) return;
@@ -298,14 +542,31 @@ export default function KidneyCdssPage() {
     } catch {}
   };
 
-  const handleSimulateRemoveDrug = (keyword: string) => {
-    const filtered = drugsText
-      .split(",")
-      .map((s) => s.trim())
-      .filter((s) => s && !s.toLowerCase().includes(keyword.toLowerCase()));
+  const handleSimulateRemoveDrug = (keywords: string[]) => {
+    const lowerKeys = keywords.map((k) => k.toLowerCase()).filter(Boolean);
+    if (lowerKeys.length === 0) return;
+
+    const currentList = drugsText.split(",").map((s) => s.trim()).filter(Boolean);
+    const filtered = currentList.filter((item) => {
+      const low = item.toLowerCase();
+      return !lowerKeys.some((k) => low.includes(k) || (low.length >= 2 && k.includes(low)));
+    });
     const nextDrugs = filtered.join(", ");
-    setDrugsText(nextDrugs);
-    runEvaluate(excludedFoods, { drugs: nextDrugs });
+
+    if (filtered.length !== currentList.length) {
+      setDrugsText(nextDrugs);
+      runEvaluate(excludedFoods, { drugs: nextDrugs });
+      return;
+    }
+
+    const nextSupps = savedSupplements.filter((s) => {
+      const rawStr = JSON.stringify(s).toLowerCase();
+      return !lowerKeys.some((k) => rawStr.includes(k));
+    });
+    if (nextSupps.length !== savedSupplements.length) {
+      setSavedSupplements(nextSupps);
+      runEvaluate(excludedFoods, { supps: nextSupps });
+    }
   };
 
   const handleResetMealSets = () => {
@@ -314,7 +575,19 @@ export default function KidneyCdssPage() {
     const mergedExcluded = Array.from(new Set([...excludedFoods, ...currentFoods]));
     const finalExcluded = mergedExcluded.length > 60 ? currentFoods : mergedExcluded;
     setExcludedFoods(finalExcluded);
-    runEvaluate(finalExcluded);
+    runEvaluate(
+      finalExcluded,
+      selectedSetIdx !== null ? { preserveIdx: selectedSetIdx } : undefined
+    );
+  };
+
+  const handleResetSingleSet = (targetIdx: number) => {
+    const currentFoods = (result?.diet?.meal_set_options ?? result?.diet?.meal_sets ?? [])
+      .flatMap((s) => s.items?.map((i) => i.food_name) ?? []);
+    const mergedExcluded = Array.from(new Set([...excludedFoods, ...currentFoods]));
+    const finalExcluded = mergedExcluded.length > 60 ? currentFoods : mergedExcluded;
+    setExcludedFoods(finalExcluded);
+    runEvaluate(finalExcluded, { replaceOnlyIdx: targetIdx });
   };
 
   const mealSets = result?.diet?.meal_set_options ?? result?.diet?.meal_sets ?? [];
@@ -438,10 +711,10 @@ export default function KidneyCdssPage() {
       <div style={{ background: signal.bg, border: `1.5px solid ${signal.border}`, borderRadius: "16px", padding: "16px", marginBottom: "14px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
           <span style={{ fontSize: seniorLargeText ? "18px" : "16px", fontWeight: 800, color: signal.fg }}>
-            {signal.title}
+            {result ? signal.title : "신장·맞춤 식단 분석 대기"}
           </span>
           <span style={{ background: signal.fg, color: "#fff", padding: "4px 12px", borderRadius: "999px", fontSize: "12px", fontWeight: 800 }}>
-            {signal.badge}
+            {result ? signal.badge : "분석 전"}
           </span>
         </div>
 
@@ -450,9 +723,9 @@ export default function KidneyCdssPage() {
             <div style={{ fontSize: "12px", color: "#64748b", fontWeight: 600 }}>오늘 신장 여유율</div>
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "6px", marginTop: "2px" }}>
               <span style={{ fontSize: seniorLargeText ? "22px" : "19px", fontWeight: 800, color: "#0f172a" }}>
-                {live.reservePct}%
+                {result ? `${live.reservePct}%` : "-"}
               </span>
-              {Math.abs(live.reserveDelta) >= 0.2 && (
+              {result && Math.abs(live.reserveDelta) >= 0.2 && (
                 <span style={{
                   fontSize: "11px",
                   fontWeight: 800,
@@ -470,7 +743,7 @@ export default function KidneyCdssPage() {
           <div style={{ borderLeft: "1px solid #e2e8f0", paddingLeft: "10px" }}>
             <div style={{ fontSize: "12px", color: "#64748b", fontWeight: 600 }}>90일 뒤 여과력 예측</div>
             <div style={{ fontSize: seniorLargeText ? "20px" : "17px", fontWeight: 800, color: "#0f766e", marginTop: "3px" }}>
-              {live.bVal} → {live.pVal}
+              {result ? `${live.bVal} → ${live.pVal}` : "-"}
             </div>
           </div>
         </div>
@@ -505,7 +778,7 @@ export default function KidneyCdssPage() {
                 <label style={{ display: "block", fontSize: "11px", fontWeight: 700, marginBottom: "3px" }}>현재 여과력</label>
                 <input
                   type="number"
-                  value={baselineEgfr}
+                  value={baselineEgfr} placeholder="예: 90"
                   onChange={(e) => {
                     setBaselineEgfr(e.target.value);
                     setResult(null);
@@ -517,7 +790,7 @@ export default function KidneyCdssPage() {
                 <label style={{ display: "block", fontSize: "11px", fontWeight: 700, marginBottom: "3px" }}>단백뇨 수치</label>
                 <input
                   type="number"
-                  value={uacrMgG}
+                  value={uacrMgG} placeholder="예: 45"
                   onChange={(e) => {
                     setUacrMgG(e.target.value);
                     setResult(null);
@@ -525,11 +798,12 @@ export default function KidneyCdssPage() {
                   style={{ width: "100%", padding: "8px", fontSize: fsBase, borderRadius: "8px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
                 />
               </div>
-              <div>
+              
+<div>
                 <label style={{ display: "block", fontSize: "11px", fontWeight: 700, marginBottom: "3px" }}>체중 (kg)</label>
                 <input
                   type="number"
-                  value={weightKg}
+                  value={weightKg} placeholder="예: 68"
                   onChange={(e) => {
                     setWeightKg(e.target.value);
                     setResult(null);
@@ -538,11 +812,61 @@ export default function KidneyCdssPage() {
                 />
               </div>
             </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginTop: "10px", marginBottom: "10px" }}>
+                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px", fontWeight: 700, color: "#334155" }}>
+                    <span>
+                      최근 혈당 (mg/dL){" "}
+                      {featureSources.cgm && featureSources.cgm !== "default" && (
+                        <span style={{ fontSize: "10.5px", color: "#0f766e" }}>· 자동반영</span>
+                      )}
+                    </span>
+                    <input
+                      type="number"
+                      value={recentGlucose}
+                      placeholder="예: 125"
+                      onChange={(e) => setRecentGlucose(e.target.value)}
+                      style={{
+                        width: "100%",
+                        boxSizing: "border-box",
+                        padding: "9px 10px",
+                        borderRadius: "10px",
+                        border: "1px solid #cbd5e1",
+                        background: "#fff",
+                        fontSize: "14px",
+                        color: "#0f172a",
+                      }}
+                    />
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px", fontWeight: 700, color: "#334155" }}>
+                    <span>
+                      최근 혈압 (mmHg){" "}
+                      {featureSources.vitals && featureSources.vitals !== "default" && (
+                        <span style={{ fontSize: "10.5px", color: "#0f766e" }}>· 자동반영</span>
+                      )}
+                    </span>
+                    <input
+                      type="number"
+                      value={recentSbp}
+                      placeholder="예: 125"
+                      onChange={(e) => setRecentSbp(e.target.value)}
+                      style={{
+                        width: "100%",
+                        boxSizing: "border-box",
+                        padding: "9px 10px",
+                        borderRadius: "10px",
+                        border: "1px solid #cbd5e1",
+                        background: "#fff",
+                        fontSize: "14px",
+                        color: "#0f172a",
+                      }}
+                    />
+                  </label>
+                </div>
 
             <label style={{ display: "block", fontSize: "11px", fontWeight: 700, marginBottom: "3px" }}>복용 중인 약 (쉼표 구분)</label>
             <input
               type="text"
-              value={drugsText}
+              value={drugsText} placeholder="예: 메트포르민, 이부프로펜"
               onChange={(e) => {
                 setDrugsText(e.target.value);
                 setResult(null);
@@ -618,14 +942,78 @@ export default function KidneyCdssPage() {
                 cursor: "pointer",
               }}
             >
-              {loading ? "분석 반영 중..." : "변경 내용으로 다시 분석하기"}
+              {loading ? "분석 반영 중..." : (result ? "변경 내용으로 다시 분석하기" : "신장·식단 분석 실행하기")}
             </button>
+                <div style={{ marginTop: "14px", paddingTop: "12px", borderTop: "1px dashed #cbd5e1" }}>
+                  <div style={{ fontSize: "12.5px", fontWeight: 800, color: "#0f172a", marginBottom: "8px" }}>
+                    오늘 DB에 기록된 식단·영양제 ({todayMeals.length + savedSupplements.length}건)
+                  </div>
+                  {todayMeals.length === 0 && savedSupplements.length === 0 ? (
+                    <div style={{ fontSize: "12px", color: "#64748b" }}>오늘 기록된 식단이나 영양제가 아직 없어요.</div>
+                  ) : (
+                    <div style={{ display: "grid", gap: "6px" }}>
+                      {todayMeals.map((m) => {
+                        const mTypeKor = m.meal_type === "breakfast" ? "아침" : m.meal_type === "lunch" ? "점심" : m.meal_type === "snack" ? "간식" : "저녁";
+                        return (
+                          <div
+                            key={`meal-${m.log_id}`}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              background: "#f8fafc",
+                              border: "1px solid #e2e8f0",
+                              borderRadius: "8px",
+                              padding: "8px 10px",
+                              fontSize: "12.5px",
+                            }}
+                          >
+                            <div>
+                              <strong>[{mTypeKor} 식단]</strong> {m.food_name}
+                              <span style={{ color: "#64748b", marginLeft: "6px" }}>
+                                (칼륨 {Math.round(m.potassium_mg || 0)}mg · 나트륨 {Math.round(m.sodium_mg || 0)}mg · 단백질 {m.protein_g || 0}g)
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!token) return;
+                                const res = await fetch(`/api/kidney/meals/${m.log_id}`, {
+                                  method: "DELETE",
+                                  headers: { Authorization: `Bearer ${token}` },
+                                });
+                                const d = await res.json().catch(() => ({}));
+                                if (res.ok && Array.isArray(d?.items)) {
+                                  setTodayMeals(d.items);
+                                  await runEvaluate(excludedFoods);
+                                }
+                              }}
+                              style={{
+                                border: "1px solid #fecaca",
+                                background: "#fff",
+                                color: "#dc2626",
+                                borderRadius: "6px",
+                                padding: "3px 8px",
+                                fontSize: "11.5px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                              }}
+                            >
+                              삭제
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
           </div>
         )}
         {error && <p style={{ color: "#dc2626", fontSize: fsSmall, margin: "8px 0 0", fontWeight: 600 }}>{error}</p>}
       </div>
 
-      {/* 2. 오늘 남은 끼니 안전 허용량 */}
+{/* 2. 오늘 남은 끼니 안전 허용량 */}
+      {result && (
       <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "16px", padding: "16px", marginBottom: "14px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
           <span style={{ fontSize: seniorLargeText ? "16px" : "14px", fontWeight: 800, color: "#0f172a" }}>
@@ -667,6 +1055,7 @@ export default function KidneyCdssPage() {
           })}
         </div>
       </div>
+      )}
 
       {/* 3. 약물 · 영양제 주의 경보 */}
       {drugAlerts.length > 0 && (
@@ -677,17 +1066,17 @@ export default function KidneyCdssPage() {
           {drugAlerts.map((rawAlert, idx) => {
             const info = simplifyAlertText(rawAlert);
             return (
-              <div key={idx} style={{ background: "#fff", borderRadius: "10px", padding: "11px", marginBottom: idx === drugAlerts.length - 1 ? 0 : "8px", border: "1px solid #fcd34d" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: fsSmall, fontWeight: 800, color: "#b45309", marginBottom: "4px" }}>
+              <div key={idx} style={{ background: info.isCritical ? "#fef2f2" : "#fff", borderRadius: "10px", padding: "11px", marginBottom: idx === drugAlerts.length - 1 ? 0 : "8px", border: info.isCritical ? "1.5px solid #ef4444" : "1px solid #fcd34d" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: fsSmall, fontWeight: 800, color: info.isCritical ? "#b91c1c" : "#b45309", marginBottom: "4px" }}>
                   <span>{info.title}</span>
-                  <span style={{ background: "#fef3c7", padding: "2px 7px", borderRadius: "6px" }}>{info.badge}</span>
+                  <span style={{ background: info.isCritical ? "#fee2e2" : "#fef3c7", color: info.isCritical ? "#991b1b" : "#b45309", padding: "2px 7px", borderRadius: "6px", whiteSpace: "nowrap" }}>{info.badge}</span>
                 </div>
                 <p style={{ margin: "0 0 5px", fontSize: fsBase, color: "#374151", lineHeight: 1.5 }}>{info.reason}</p>
                 <p style={{ margin: 0, fontSize: fsSmall, fontWeight: 700, color: "#0f766e", lineHeight: 1.45 }}>행동 안내: {info.guide}</p>
-                {info.removableKeyword && (
+                {info.removableKeywords.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => handleSimulateRemoveDrug(info.removableKeyword!)}
+                    onClick={() => handleSimulateRemoveDrug(info.removableKeywords)}
                     disabled={loading}
                     style={{
                       marginTop: "8px",
@@ -699,6 +1088,7 @@ export default function KidneyCdssPage() {
                       fontSize: "12px",
                       fontWeight: 700,
                       cursor: "pointer",
+                      whiteSpace: "nowrap",
                     }}
                   >
                     이 약 제외하고 다시 계산 ×
@@ -713,9 +1103,43 @@ export default function KidneyCdssPage() {
       {/* 4. 오늘 추천 한식 세트 + 선택 버튼 + 500종 리셋 버튼 */}
       {mealSets.length > 0 && (
         <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "16px", padding: "16px", marginBottom: "14px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "10px", flexWrap: "wrap" }}>
             <span style={{ fontSize: seniorLargeText ? "16px" : "14px", fontWeight: 800, color: "#0f172a" }}>
-              오늘 저녁 추천 한식 ({mealSets.length}세트)
+              {(() => {
+                const labelMap = { breakfast: "아침", lunch: "점심", dinner: "저녁" } as const;
+                return `오늘 ${labelMap[selectedMealType]} 추천 한식 (${mealSets.length}세트)`;
+              })()}
+            </span>
+            <div style={{ display: "inline-flex", gap: "4px", background: "#f1f5f9", padding: "3px", borderRadius: "8px" }}>
+              {([
+                ["breakfast", "아침"],
+                ["lunch", "점심"],
+                ["dinner", "저녁"],
+              ] as const).map(([mKey, mText]) => {
+                const active = selectedMealType === mKey;
+                return (
+                  <button
+                    key={mKey}
+                    type="button"
+                    onClick={() => setSelectedMealType(mKey)}
+                    style={{
+                      padding: "4px 9px",
+                      borderRadius: "6px",
+                      border: "none",
+                      background: active ? "#0f766e" : "transparent",
+                      color: active ? "#fff" : "#475569",
+                      fontSize: "12px",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {mText}
+                  </button>
+                );
+              })}
+            </div>
+            <span style={{ display: "none" }}>
             </span>
             <button
               type="button"
@@ -732,7 +1156,11 @@ export default function KidneyCdssPage() {
                 cursor: "pointer",
               }}
             >
-              {loading ? "바꾸는 중..." : "↻ 다른 메뉴로 리셋"}
+              {loading
+                ? "바꾸는 중..."
+                : selectedSetIdx !== null
+                  ? "↻ 선택 외 리셋"
+                  : "↻ 다른 메뉴로 리셋"}
             </button>
           </div>
 
@@ -751,23 +1179,44 @@ export default function KidneyCdssPage() {
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
                   <span style={{ fontSize: fsBase, fontWeight: 800, color: "#0f766e" }}>{setItem.set_name}</span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSetIdx(isSelected ? null : idx)}
-                    style={{
-                      padding: "4px 10px",
-                      borderRadius: "8px",
-                      border: isSelected ? "none" : "1px solid #0f766e",
-                      background: isSelected ? "#0f766e" : "#fff",
-                      color: isSelected ? "#fff" : "#0f766e",
-                      fontSize: "12px",
-                      fontWeight: 700,
-                      cursor: "pointer",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {isSelected ? "✓ 선택됨 (해제)" : "이 식단 선택"}
-                  </button>
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                    <button
+                      type="button"
+                      onClick={() => handleResetSingleSet(idx)}
+                      disabled={loading}
+                      title="이 세트만 다른 메뉴로 바꾸기"
+                      style={{
+                        padding: "4px 8px",
+                        borderRadius: "8px",
+                        border: "1px solid #cbd5e1",
+                        background: "#fff",
+                        color: "#475569",
+                        fontSize: "12px",
+                        fontWeight: 700,
+                        cursor: loading ? "not-allowed" : "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      ↻ 변경
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSelectMealSet(setItem, idx)}
+                      style={{
+                        padding: "4px 10px",
+                        borderRadius: "8px",
+                        border: isSelected ? "none" : "1px solid #0f766e",
+                        background: isSelected ? "#0f766e" : "#fff",
+                        color: isSelected ? "#fff" : "#0f766e",
+                        fontSize: "12px",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {isSelected ? "✓ 선택됨 (해제)" : "이 식단 선택"}
+                    </button>
+                  </div>
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginBottom: "7px" }}>
                   {setItem.items?.map((food, fIdx) => (
@@ -788,7 +1237,8 @@ export default function KidneyCdssPage() {
         </div>
       )}
 
-      {/* 5. 내 신장 단계 변화 (칸 삐져나옴 없는 깔끔한 점·화살표) + 핵심 3줄 요약 */}
+{/* 5. 내 신장 단계 변화 (칸 삐져나옴 없는 깔끔한 점·화살표) + 핵심 3줄 요약 */}
+      {result && (
       <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "16px", padding: "16px" }}>
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
           <span style={{ fontSize: seniorLargeText ? "16px" : "14px", fontWeight: 800, color: "#0f172a" }}>
@@ -874,6 +1324,7 @@ export default function KidneyCdssPage() {
           </ul>
         </div>
       </div>
+      )}
     </div>
   );
 }

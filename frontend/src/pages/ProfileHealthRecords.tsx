@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "../auth/useAuth";
-import "./ProfileHealthRecords.css";
+import { RECORDS_CHANGED } from "../measurementApi";
 
 type Diagnosis = {
   id: number;
@@ -23,197 +23,318 @@ type Medication = {
 };
 
 type HealthRecords = { diagnoses: Diagnosis[]; medications: Medication[] };
-type Completion = { collection: "diagnoses" | "medications"; id: number; name: string };
-const api = "/api/profile/health";
 
-const medicationLabels = {
-  active: "처방 기간 중",
-  expired: "기간 지남",
-  finished: "복용 종료",
-  scheduled: "복용 예정",
-  unknown: "복용 기간 미확인",
-};
+const API = "/api/profile/health";
 
 export default function ProfileHealthRecords() {
   const { token } = useAuth();
-  const [records, setRecords] = useState<HealthRecords>();
+  const [records, setRecords] = useState<HealthRecords | null>(null);
   const [loadError, setLoadError] = useState(false);
-  const [revision, setRevision] = useState(0);
-  const [pending, setPending] = useState<Completion>();
   const [saving, setSaving] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>();
+  const [feedback, setFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
 
-  useEffect(() => {
+  const [diagName, setDiagName] = useState("");
+  const [medName, setMedName] = useState("");
+  const [medDose, setMedDose] = useState("");
+
+  const loadRecords = async () => {
     if (!token) return;
-    const controller = new AbortController();
-
-    async function load() {
-      try {
-        const response = await fetch(api, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error();
-        const data: HealthRecords = await response.json();
-        if (controller.signal.aborted) return;
-        setRecords(data);
-        setLoadError(false);
-      } catch {
-        if (!controller.signal.aborted) setLoadError(true);
-      }
-    }
-
-    void load();
-    return () => controller.abort();
-  }, [revision, token]);
-
-  useEffect(() => {
-    if (pending && dialog.current && !dialog.current.open) {
-      dialog.current.showModal();
-    }
-  }, [pending]);
-
-  function selectCompletion(completion: Completion) {
-    setFeedback(undefined);
-    setPending(completion);
-  }
-
-  function retry() {
-    setLoadError(false);
-    setRevision((value) => value + 1);
-  }
-
-  async function complete() {
-    if (!pending || !token || saving) return;
-    setSaving(true);
-    setFeedback(undefined);
     try {
-      const response = await fetch(`${api}/${pending.collection}/${pending.id}/completion`, {
-        method: "PUT",
+      const res = await fetch(API, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (response.status === 404 || response.status === 409) {
-        setPending(undefined);
-        retry();
-        setFeedback({ error: true, message: "기록 상태가 바뀌었어요. 목록을 다시 확인해 주세요." });
-        return;
-      }
-      if (!response.ok) throw new Error();
-      setPending(undefined);
-      // 서버에서 기록한 종료일과 상태를 조회한다.
-      retry();
-      setFeedback({ message: "저장했어요. 이전 기록에서 확인할 수 있어요." });
+      if (!res.ok) throw new Error();
+      const data: HealthRecords = await res.json();
+      setRecords(data);
+      setLoadError(false);
     } catch {
-      setFeedback({ error: true, message: "상태를 저장하지 못했어요. 다시 시도해 주세요." });
+      setLoadError(true);
+    }
+  };
+
+  useEffect(() => {
+    void loadRecords();
+  }, [token]);
+
+  const notifyChanged = () => {
+    window.dispatchEvent(new Event(RECORDS_CHANGED));
+  };
+
+  const handleAddDiagnosis = async () => {
+    if (!token || !diagName.trim() || saving) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`${API}/diagnoses`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name: diagName.trim() }),
+      });
+      if (!res.ok) throw new Error();
+      setDiagName("");
+      await loadRecords();
+      setFeedback({ text: "기저질환을 등록했어요." });
+    } catch {
+      setFeedback({ text: "질환 저장에 실패했어요.", isError: true });
     } finally {
       setSaving(false);
     }
-  }
+  };
 
-  const currentDiagnoses = records?.diagnoses.filter((item) => item.status === "active") ?? [];
-  const pastDiagnoses = records?.diagnoses.filter((item) => item.status !== "active") ?? [];
-  const currentMedications = records?.medications.filter((item) => item.status === "active") ?? [];
-  const expiredMedications = records?.medications.filter((item) => item.status === "expired") ?? [];
-  const otherMedications = records?.medications.filter((item) => item.status === "scheduled" || item.status === "unknown") ?? [];
-  const pastMedications = records?.medications.filter((item) => item.status === "finished") ?? [];
+  const handleAddMedication = async () => {
+    if (!token || !medName.trim() || saving) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`${API}/medications`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          name: medName.trim(),
+          dose: medDose.trim() || null,
+        }),
+      });
+      if (!res.ok) throw new Error();
+      setMedName("");
+      setMedDose("");
+      await loadRecords();
+      notifyChanged();
+      setFeedback({ text: "복용 약물을 등록했어요. 신장·맞춤 식단에도 자동 연동됩니다." });
+    } catch {
+      setFeedback({ text: "약물 저장에 실패했어요.", isError: true });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleComplete = async (collection: "diagnoses" | "medications", id: number) => {
+    if (!token || saving) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`${API}/${collection}/${id}/completion`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error();
+      await loadRecords();
+      if (collection === "medications") notifyChanged();
+      setFeedback({ text: collection === "diagnoses" ? "완치로 기록했어요." : "복용 종료로 기록했어요." });
+    } catch {
+      setFeedback({ text: "상태 변경에 실패했어요.", isError: true });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (collection: "diagnoses" | "medications", id: number) => {
+    if (!token || saving) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`${API}/${collection}/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error();
+      await loadRecords();
+      if (collection === "medications") notifyChanged();
+    } catch {
+      setFeedback({ text: "삭제하지 못했어요.", isError: true });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const activeDiagnoses = records?.diagnoses.filter((d) => d.status === "active") ?? [];
+  const activeMeds = records?.medications.filter((m) => m.status === "active" || m.status === "expired") ?? [];
+  const pastDiagnoses = records?.diagnoses.filter((d) => d.status !== "active") ?? [];
+  const pastMeds = records?.medications.filter((m) => m.status === "finished") ?? [];
 
   return (
-    <section className="profile-health" aria-labelledby="profile-health-title">
-      <h2 id="profile-health-title">질환·약물 정보</h2>
+    <section
+      aria-labelledby="profile-health-title"
+      style={{
+        background: "#fff",
+        border: "1px solid #e2e8f0",
+        borderRadius: "16px",
+        padding: "16px",
+        marginTop: "14px",
+        marginBottom: "14px",
+      }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "4px" }}>
+        <h2 id="profile-health-title" style={{ margin: 0, fontSize: "16px", fontWeight: 800, color: "#0f172a" }}>
+          질환·약물 정보
+        </h2>
+        <a href="/diet" style={{ fontSize: "12px", fontWeight: 700, color: "#0f766e", textDecoration: "none" }}>
+          신장·병용 검사 →
+        </a>
+      </div>
+      <p style={{ margin: "0 0 12px", fontSize: "12px", color: "#64748b" }}>
+        등록한 복용 약물은 신장·맞춤 식단 분석과 약물 주의 검사에 자동 연동됩니다.
+      </p>
+
       {loadError && (
-        <div className="profile-health__message" role="alert">
-          건강 정보를 불러오지 못했어요.
-          <button type="button" onClick={retry}>다시 불러오기</button>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "10px 12px", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "10px", marginBottom: "12px" }}>
+          <span style={{ fontSize: "12.5px", color: "#b91c1c", fontWeight: 600 }}>건강 정보를 불러오지 못했어요.</span>
+          <button
+            type="button"
+            onClick={() => void loadRecords()}
+            style={{ padding: "5px 10px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", fontSize: "12px", fontWeight: 700, cursor: "pointer" }}
+          >
+            다시 불러오기
+          </button>
         </div>
       )}
-      {!records && !loadError && <p role="status">건강 정보를 불러오는 중이에요.</p>}
-      {records && (
-        <>
-          <details className="profile-health__group" open>
-            <summary>기저질환·진단 <span>{currentDiagnoses.length}건</span></summary>
-            {currentDiagnoses.length ? (
-              <DiagnosisList items={currentDiagnoses} onComplete={(item) => selectCompletion({ collection: "diagnoses", id: item.id, name: item.name })} />
-            ) : <p className="profile-health__empty">현재 표시할 진단 기록이 없어요.</p>}
-          </details>
-          <details className="profile-health__group" open>
-            <summary>복용 약물 <span>{currentMedications.length}건</span></summary>
-            <p className="profile-health__note">진료일과 처방 일수로 계산한 기간이에요.</p>
-            {currentMedications.length ? <MedicationList items={currentMedications} /> :
-              <p className="profile-health__empty">현재 처방 기간에 해당하는 약물이 없어요.</p>}
-            {expiredMedications.length > 0 && (
-              <>
-                <h3>기간이 지난 약물</h3>
-                <MedicationList items={expiredMedications} onComplete={(item) => selectCompletion({ collection: "medications", id: item.id, name: item.name })} />
-              </>
-            )}
-            {otherMedications.length > 0 && (
-              <>
-                <h3>예정·기간 미확인</h3>
-                <MedicationList items={otherMedications} />
-              </>
-            )}
-          </details>
-          <details className="profile-health__group">
-            <summary>이전 기록 <span>{pastDiagnoses.length + pastMedications.length}건</span></summary>
-            {pastDiagnoses.length > 0 && <><h3>진단</h3><DiagnosisList items={pastDiagnoses} /></>}
-            {pastMedications.length > 0 && <><h3>약물</h3><MedicationList items={pastMedications} /></>}
-            {!pastDiagnoses.length && !pastMedications.length &&
-              <p className="profile-health__empty">이전 기록이 없어요.</p>}
-          </details>
-        </>
-      )}
-      {feedback && !pending && <p role={feedback.error ? "alert" : "status"} className={feedback.error ? "profile-health__error" : undefined}>{feedback.message}</p>}
-      {pending && (
-        <dialog
-          ref={dialog}
-          className="profile-health__confirmation"
-          aria-label="상태 변경 확인"
-          onCancel={(event) => {
-            event.preventDefault();
-            if (!saving) setPending(undefined);
-          }}
-        >
-          <p><strong>{pending.name}</strong></p>
-          <p>{pending.collection === "diagnoses" ? "완치로 기록할까요?" : "복용 종료로 기록할까요?"} 이전 기록에서 다시 볼 수 있어요.</p>
-          <div>
-            <button type="button" onClick={() => setPending(undefined)} disabled={saving}>취소</button>
-            <button type="button" onClick={() => void complete()} disabled={saving}>{saving ? "저장 중…" : "확인"}</button>
+
+      {/* 1. 기저질환·진단 */}
+      <div style={{ marginBottom: "14px" }}>
+        <div style={{ fontSize: "13px", fontWeight: 800, color: "#1e293b", marginBottom: "6px" }}>
+          기저질환·진단 ({activeDiagnoses.length}건)
+        </div>
+        <div style={{ display: "flex", gap: "6px", marginBottom: "8px" }}>
+          <input
+            type="text"
+            value={diagName}
+            onChange={(e) => setDiagName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleAddDiagnosis();
+            }}
+            placeholder="예: 제2형 당뇨병, 고혈압"
+            style={{ flex: 1, minWidth: 0, padding: "8px 10px", borderRadius: "9px", border: "1px solid #cbd5e1", fontSize: "13px" }}
+          />
+          <button
+            type="button"
+            onClick={() => void handleAddDiagnosis()}
+            disabled={saving || !diagName.trim()}
+            style={{ padding: "8px 12px", borderRadius: "9px", border: "none", background: "#0f766e", color: "#fff", fontSize: "12.5px", fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}
+          >
+            + 추가
+          </button>
+        </div>
+        {activeDiagnoses.length === 0 ? (
+          <div style={{ fontSize: "12px", color: "#94a3b8", padding: "6px 2px" }}>등록된 기저질환이 없어요.</div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            {activeDiagnoses.map((d) => (
+              <div key={d.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", padding: "8px 10px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px" }}>
+                <div>
+                  <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>{d.name}</div>
+                  <div style={{ fontSize: "11px", color: "#64748b" }}>등록 {d.recorded_on}</div>
+                </div>
+                <div style={{ display: "flex", gap: "5px" }}>
+                  <button
+                    type="button"
+                    onClick={() => void handleComplete("diagnoses", d.id)}
+                    style={{ padding: "4px 8px", borderRadius: "7px", border: "1px solid #cbd5e1", background: "#fff", fontSize: "11.5px", fontWeight: 700, color: "#334155", cursor: "pointer" }}
+                  >
+                    완치
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete("diagnoses", d.id)}
+                    style={{ padding: "4px 8px", borderRadius: "7px", border: "1px solid #fecaca", background: "#fff", fontSize: "11.5px", fontWeight: 700, color: "#dc2626", cursor: "pointer" }}
+                  >
+                    삭제
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
-          {feedback?.error && <p role="alert" className="profile-health__error">{feedback.message}</p>}
-        </dialog>
+        )}
+      </div>
+
+      {/* 2. 복용 중인 약물 */}
+      <div style={{ paddingTop: "12px", borderTop: "1px solid #f1f5f9" }}>
+        <div style={{ fontSize: "13px", fontWeight: 800, color: "#1e293b", marginBottom: "6px" }}>
+          복용 중인 약물 ({activeMeds.length}건)
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginBottom: "8px" }}>
+          <div style={{ display: "flex", gap: "6px" }}>
+            <input
+              type="text"
+              value={medName}
+              onChange={(e) => setMedName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleAddMedication();
+              }}
+              placeholder="약물명 (예: 메트포르민, 텔미사르탄)"
+              style={{ flex: 1, minWidth: 0, padding: "8px 10px", borderRadius: "9px", border: "1px solid #cbd5e1", fontSize: "13px" }}
+            />
+            <button
+              type="button"
+              onClick={() => void handleAddMedication()}
+              disabled={saving || !medName.trim()}
+              style={{ padding: "8px 12px", borderRadius: "9px", border: "none", background: "#0f766e", color: "#fff", fontSize: "12.5px", fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}
+            >
+              + 추가
+            </button>
+          </div>
+          <input
+            type="text"
+            value={medDose}
+            onChange={(e) => setMedDose(e.target.value)}
+            placeholder="용량·복용법 (선택, 예: 500mg 아침·저녁)"
+            style={{ width: "100%", boxSizing: "border-box", padding: "7px 10px", borderRadius: "9px", border: "1px solid #e2e8f0", fontSize: "12px", background: "#f8fafc" }}
+          />
+        </div>
+        {activeMeds.length === 0 ? (
+          <div style={{ fontSize: "12px", color: "#94a3b8", padding: "6px 2px" }}>등록된 복용 약물이 없어요.</div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            {activeMeds.map((m) => (
+              <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", padding: "8px 10px", background: "#f0fdfa", border: "1px solid #ccfbf1", borderRadius: "10px" }}>
+                <div>
+                  <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>{m.name}</div>
+                  <div style={{ fontSize: "11px", color: "#475569" }}>
+                    {m.dose ? `${m.dose} · ` : ""}시작 {m.started_on}
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: "5px" }}>
+                  <button
+                    type="button"
+                    onClick={() => void handleComplete("medications", m.id)}
+                    style={{ padding: "4px 8px", borderRadius: "7px", border: "1px solid #cbd5e1", background: "#fff", fontSize: "11.5px", fontWeight: 700, color: "#334155", cursor: "pointer" }}
+                  >
+                    종료
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete("medications", m.id)}
+                    style={{ padding: "4px 8px", borderRadius: "7px", border: "1px solid #fecaca", background: "#fff", fontSize: "11.5px", fontWeight: 700, color: "#dc2626", cursor: "pointer" }}
+                  >
+                    삭제
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 3. 이전 기록 (접이식) */}
+      {(pastDiagnoses.length > 0 || pastMeds.length > 0) && (
+        <details style={{ marginTop: "12px", paddingTop: "10px", borderTop: "1px solid #f1f5f9", fontSize: "12px", color: "#64748b" }}>
+          <summary style={{ cursor: "pointer", fontWeight: 700 }}>
+            이전 기록 ({pastDiagnoses.length + pastMeds.length}건)
+          </summary>
+          <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "6px" }}>
+            {pastDiagnoses.map((d) => (
+              <div key={`pd-${d.id}`}>[완치] {d.name} ({d.resolved_on ?? d.recorded_on})</div>
+            ))}
+            {pastMeds.map((m) => (
+              <div key={`pm-${m.id}`}>[종료] {m.name} ({m.confirmed_on ?? m.started_on})</div>
+            ))}
+          </div>
+        </details>
+      )}
+
+      {feedback && (
+        <p style={{ margin: "10px 0 0", fontSize: "12px", fontWeight: 700, color: feedback.isError ? "#dc2626" : "#0f766e" }}>
+          {feedback.text}
+        </p>
       )}
     </section>
-  );
-}
-
-function DiagnosisList({ items, onComplete }: { items: Diagnosis[]; onComplete?: (item: Diagnosis) => void }) {
-  return (
-    <ul>
-      {items.map((item) => (
-        <li key={item.id}>
-          <strong>{item.name}</strong>
-          <span>진단 {item.recorded_on}{item.code ? ` · ${item.code}` : ""}</span>
-          {item.resolved_on && <span>완치로 기록 {item.resolved_on}</span>}
-          {onComplete && <button type="button" onClick={() => onComplete(item)}>완치로 기록</button>}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function MedicationList({ items, onComplete }: { items: Medication[]; onComplete?: (item: Medication) => void }) {
-  return (
-    <ul>
-      {items.map((item) => (
-        <li key={item.id}>
-          <strong>{item.name}</strong>
-          <span>{medicationLabels[item.status]} · {item.started_on}{item.ends_on ? ` ~ ${item.ends_on}` : ""}</span>
-          {(item.dose || item.frequency) && <span>{[item.dose, item.frequency].filter(Boolean).join(" · ")}</span>}
-          {item.confirmed_on && <span>종료 확인 {item.confirmed_on}</span>}
-          {onComplete && <button type="button" onClick={() => onComplete(item)}>복용 종료</button>}
-        </li>
-      ))}
-    </ul>
   );
 }

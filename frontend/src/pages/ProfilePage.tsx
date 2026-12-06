@@ -1,14 +1,44 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRight, ClipboardList, FilePlus2, LogOut, UserRound } from "lucide-react";
 import { Link } from "react-router";
 import { useAuth } from "../auth/useAuth";
+import MeasurementSummary, { type Summary } from "../components/MeasurementSummary";
+import { errorMessage, patientRequest, RECORDS_CHANGED } from "../measurementApi";
 import ProfileHealthRecords from "./ProfileHealthRecords";
+import SupplementProfileCard from "../components/SupplementProfileCard";
 import "./ProfilePage.css";
 
 export default function ProfilePage() {
-  const { member, logout } = useAuth();
+  const { member, token, logout } = useAuth();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState("");
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [summaryError, setSummaryError] = useState("");
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    const refresh = () => setRevision((n) => n + 1);
+    window.addEventListener(RECORDS_CHANGED, refresh);
+    return () => window.removeEventListener(RECORDS_CHANGED, refresh);
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    const controller = new AbortController();
+    patientRequest<Summary>(token, "/api/patient/measurements/summary", { signal: controller.signal })
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          setSummary(result);
+          setSummaryError("");
+        }
+      })
+      .catch((reason) => {
+        if (!controller.signal.aborted) {
+          setSummaryError(errorMessage(reason));
+        }
+      });
+    return () => controller.abort();
+  }, [token, revision]);
 
   async function handleLogout() {
     if (isLoggingOut) return;
@@ -46,6 +76,31 @@ export default function ProfilePage() {
       </section>
 
       {member && <ProfileHealthRecords key={member.member_id} />}
+
+      {member && <SupplementProfileCard />}
+
+      {member && (
+        <div className="care-page" style={{ padding: 0, minHeight: "auto", background: "transparent", margin: "16px 0" }}>
+          {summaryError ? (
+            <>
+              <p role="alert">{summaryError}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSummaryError("");
+                  setRevision((n) => n + 1);
+                }}
+              >
+                다시 조회
+              </button>
+            </>
+          ) : summary ? (
+            <MeasurementSummary data={summary} />
+          ) : (
+            <p role="status">측정 통계를 불러오는 중입니다.</p>
+          )}
+        </div>
+      )}
 
       <nav className="profile-page__shortcuts" aria-labelledby="profile-shortcuts-title">
         <h2 id="profile-shortcuts-title">바로가기</h2>

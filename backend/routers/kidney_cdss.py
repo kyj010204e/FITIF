@@ -25,16 +25,16 @@ DEFAULT_BUNDLE = MODEL_DIR / "processed" / "models_5_3" / "patchtst_deploy_bundl
 DEFAULT_PATIENT_FEATURES: dict[str, float] = {
     "baseline_egfr": 90.0,
     "delta_t_days": 1.0,
-    "f1_glycemic_cv": 24.0,
-    "f2_glycemic_iauc": 65.0,
-    "f3_tir_out_rate": 0.15,
-    "f4_drug_pk_load": 0.25,
-    "f5_oct2_nsaid_score": 0.15,
-    "f6_sodium_excess": 0.85,
-    "f7_potassium_load": 0.45,
-    "f8_protein_phos_load": 0.65,
-    "f9_hemodynamic_load": 0.35,
-    "total_renal_burden_index": 0.72,
+    "f1_glycemic_cv": 16.0,
+    "f2_glycemic_iauc": 30.0,
+    "f3_tir_out_rate": 0.05,
+    "f4_drug_pk_load": 0.0,
+    "f5_oct2_nsaid_score": 0.0,
+    "f6_sodium_excess": 0.0,
+    "f7_potassium_load": 0.0,
+    "f8_protein_phos_load": 0.0,
+    "f9_hemodynamic_load": 0.25,
+    "total_renal_burden_index": 0.15,
 }
 
 DEFAULT_MEAL_NUTRITION: dict[str, float] = {
@@ -345,6 +345,7 @@ def _load_member_db_context(member_id: int) -> dict[str, Any]:
                 glucoses.extend(float(r[0]) for r in cur.fetchall() if r[0] is not None)
 
             if len(glucoses) >= 3:
+                stats["latest_glucose"] = round(float(glucoses[0]), 1)
                 mean_g = sum(glucoses) / len(glucoses)
                 std_g = math.sqrt(sum((g - mean_g) ** 2 for g in glucoses) / len(glucoses))
                 cv_pct = (std_g / mean_g * 100.0) if mean_g > 0 else 24.0
@@ -446,12 +447,31 @@ def _load_member_db_context(member_id: int) -> dict[str, Any]:
             if vital_row and vital_row[0] is not None:
                 sbp = float(vital_row[0])
                 stats["latest_sbp"] = int(sbp)
-                if sources["mart"] == "default":
-                    features["f9_hemodynamic_load"] = round(min(2.0, max(0.2, (sbp - 100.0) / 60.0)), 3)
+                features["f9_hemodynamic_load"] = round(min(2.0, max(0.2, (sbp - 100.0) / 60.0)), 3)
                 sources["vitals"] = "vital_sign"
 
     except (psycopg2.Error, RuntimeError, ValueError) as exc:
         logger.warning("Failed to load DB context for kidney CDSS: %s", exc)
+
+    try:
+        with closing(get_connection()) as conn, conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT name
+                FROM public.member_medication_profile
+                WHERE member_id = %s AND status = 'active'
+                ORDER BY id DESC
+                """,
+                (member_id,),
+            )
+            profile_meds = [str(r[0]).strip() for r in cur.fetchall() if r and r[0]]
+            if profile_meds:
+                for pm in profile_meds:
+                    if pm not in drug_tokens:
+                        drug_tokens.append(pm)
+                sources["drugs"] = "member_medication_profile"
+    except psycopg2.Error:
+        pass
 
     if not drug_tokens:
         drug_tokens = ["메트포르민", "이부프로펜"]
@@ -577,7 +597,7 @@ def _calibrate_same_day_egfr(
 class SupplementSaveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     product_name: str = Field(default="", max_length=120)
-    raw_ocr_text: str = Field(min_length=1, max_length=4096)
+    raw_ocr_text: str = Field(default="", max_length=4096)
 
 
 class KidneyEvaluateRequest(BaseModel):
@@ -586,7 +606,7 @@ class KidneyEvaluateRequest(BaseModel):
     patient_features: dict[str, float] = Field(default_factory=dict, max_length=32)
     weight_kg: float = Field(default=68.0, gt=0, allow_inf_nan=False)
     uacr_mg_g: float = Field(default=45.0, ge=0, allow_inf_nan=False)
-    drug_tokens: list[str] = Field(default_factory=list, max_length=50)
+    drug_tokens: list[str] | None = Field(default=None, max_length=50)
     supplement_ocr_text: str = Field(default="", max_length=4096)
     save_supplement_to_db: bool = False
     meal_nutrition: dict[str, float] | None = None
@@ -608,12 +628,23 @@ def get_kidney_cdss_context(member: dict = Depends(get_current_member)):
     return _load_member_db_context(member_id)
 
 
+@router.get("/supplements")
+def list_member_supplements(member: dict = Depends(get_current_member)):
+    _ensure_supplement_table()
+    member_id = owned_member_id(member)
+    return {"items": _load_member_supplements(member_id)}
+
+
 @router.post("/supplements")
 def save_member_supplement(req: SupplementSaveRequest, member: dict = Depends(get_current_member)):
     _ensure_supplement_table()
     member_id = owned_member_id(member)
-    parsed = parse_supplement_structured(req.raw_ocr_text)
-    prod_name = req.product_name.strip() or parsed["product_name"]
+    raw_text = req.raw_ocr_text.strip()
+    prod_input = req.product_name.strip()
+    if not prod_input and not raw_text:
+        raise HTTPException(422, "건기식 제품명 또는 영양 성분을 입력해 주세요.")
+    parsed = parse_supplement_structured(f"{prod_input} {raw_text}".strip())
+    prod_name = prod_input or parsed["product_name"]
     try:
         with closing(get_write_connection()) as conn, conn, conn.cursor() as cur:
             cur.execute(
@@ -680,7 +711,7 @@ def _evaluate(req: KidneyEvaluateRequest, bundle: Path, member_id: int):
     if req.use_db_context:
         db_ctx = _load_member_db_context(member_id)
         base_features = db_ctx["patient_features"]
-        effective_drugs = req.drug_tokens if req.drug_tokens else db_ctx["drug_tokens"]
+        effective_drugs = req.drug_tokens if req.drug_tokens is not None else db_ctx["drug_tokens"]
         _db_meal = db_ctx.get("meal_nutrition") or {}
         _req_meal = req.meal_nutrition or {}
         effective_meal = {
@@ -691,7 +722,7 @@ def _evaluate(req: KidneyEvaluateRequest, bundle: Path, member_id: int):
         data_sources = db_ctx["sources"]
     else:
         base_features = dict(DEFAULT_PATIENT_FEATURES)
-        effective_drugs = req.drug_tokens or ["메트포르민"]
+        effective_drugs = req.drug_tokens if req.drug_tokens is not None else ["메트포르민"]
         effective_meal = req.meal_nutrition if req.meal_nutrition is not None else dict(DEFAULT_MEAL_NUTRITION)
         saved_supplements = []
         data_sources = {"mode": "manual_only"}
@@ -740,6 +771,24 @@ def _evaluate(req: KidneyEvaluateRequest, bundle: Path, member_id: int):
         f"단백질 {combined_supp['protein_g']}g"
     )
     supp_parsed = normalizer.parse_full_supplement_back_label(combined_ocr_summary)
+    extra_supp_tokens: list[str] = []
+    for s_item in saved_supplements:
+        pname = str(s_item.get("product_name") or "").strip()
+        rtext = str(s_item.get("raw_ocr_text") or "").strip()
+        if pname:
+            extra_supp_tokens.append(pname)
+        if rtext:
+            extra_supp_tokens.extend(
+                normalizer.parse_full_supplement_back_label(rtext).get("ingredient_tokens", [])
+            )
+    if req.supplement_ocr_text.strip() and not req.save_supplement_to_db:
+        extra_supp_tokens.extend(
+            normalizer.parse_full_supplement_back_label(req.supplement_ocr_text).get("ingredient_tokens", [])
+        )
+    if extra_supp_tokens:
+        supp_parsed["ingredient_tokens"] = list(
+            dict.fromkeys(list(supp_parsed.get("ingredient_tokens", [])) + extra_supp_tokens)
+        )
     dur_result = dur_engine.evaluate(
         effective_egfr=effective_egfr,
         decision_tier=decision_tier,
@@ -750,6 +799,13 @@ def _evaluate(req: KidneyEvaluateRequest, bundle: Path, member_id: int):
     )
 
     alerts = list(dur_result.get("drug_renal_alerts") or [])
+    for dur_pair in (dur_result.get("official_dur_pair_alerts") or []):
+        alerts.insert(0, {
+            "severity": "CONTRAINDICATED (식약처 병용금기)",
+            "ingredient": f"식약처 병용금기 ({dur_pair.get('pair', '')})",
+            "mechanism": dur_pair.get("detail") or "식약처 고시 병용금기 의약품 조합입니다.",
+            "action": "임의로 함께 복용하지 마시고 즉시 의사·약사에게 처방 조정을 요청하세요.",
+        })
     if combined_supp["potassium_mg"] >= 400.0:
         alerts.append({
             "severity": "CAUTION (고칼륨 주의)" if combined_supp["potassium_mg"] < 900.0 else "HOLD (고칼륨 위험)",
@@ -863,6 +919,69 @@ class KidneyMealLogRequest(BaseModel):
     sodium_mg: float = 0.0
     potassium_mg: float = 0.0
     phosphorus_mg: float = 0.0
+    meal_type: str = Field(default="dinner", max_length=24)
+
+
+def _load_today_meals(member_id: int) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    try:
+        with closing(get_connection()) as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, food_name, meal_type,
+                       COALESCE(calories_kcal, 0)::float,
+                       COALESCE(protein_g, 0)::float,
+                       COALESCE(sodium_mg, 0)::float,
+                       COALESCE(potassium_mg, 0)::float,
+                       COALESCE(phosphorus_mg, 0)::float,
+                       created_at
+                FROM public.diet_intake_log
+                WHERE member_id = %s AND intake_date = CURRENT_DATE
+                ORDER BY created_at DESC, id DESC
+                LIMIT 30
+                """,
+                (member_id,),
+            )
+            for r in cur.fetchall():
+                rows.append({
+                    "log_id": int(r[0]),
+                    "food_name": str(r[1] or ""),
+                    "meal_type": str(r[2] or "dinner"),
+                    "calories_kcal": float(r[3] or 0.0),
+                    "protein_g": float(r[4] or 0.0),
+                    "sodium_mg": float(r[5] or 0.0),
+                    "potassium_mg": float(r[6] or 0.0),
+                    "phosphorus_mg": float(r[7] or 0.0),
+                    "created_at": r[8].isoformat() if r[8] else None,
+                })
+    except Exception as exc:
+        logger.warning("Failed to load today meals: %s", exc)
+    return rows
+
+
+@router.get("/meals/today")
+def list_today_kidney_meals(current_member: dict[str, Any] = Depends(get_current_member)):
+    member_id = owned_member_id(current_member)
+    return {"items": _load_today_meals(member_id)}
+
+
+@router.delete("/meals/{log_id}")
+def delete_today_kidney_meal(log_id: int, current_member: dict[str, Any] = Depends(get_current_member)):
+    member_id = owned_member_id(current_member)
+    conn = get_write_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM public.diet_intake_log WHERE id = %s AND member_id = %s AND intake_date = CURRENT_DATE",
+                (log_id, member_id),
+            )
+        conn.commit()
+        return {"status": "ok", "items": _load_today_meals(member_id)}
+    except Exception as exc:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=f"식단 기록 삭제 실패: {exc}") from None
+    finally:
+        conn.close()
 
 
 @router.post("/meals/log")
@@ -870,6 +989,19 @@ def log_kidney_recommended_meal(
     req: KidneyMealLogRequest,
     current_member: dict[str, Any] = Depends(get_current_member),
 ):
+    member_id = owned_member_id(current_member)
+    raw_meal = str(getattr(req, "meal_type", "") or "").strip().lower()
+    meal_map = {
+        "breakfast": "breakfast",
+        "아침": "breakfast",
+        "lunch": "lunch",
+        "점심": "lunch",
+        "dinner": "dinner",
+        "저녁": "dinner",
+        "snack": "snack",
+        "간식": "snack",
+    }
+    meal_type = meal_map.get(raw_meal, "dinner")
     conn = get_write_connection()
     try:
         with conn.cursor() as cur:
@@ -878,11 +1010,12 @@ def log_kidney_recommended_meal(
                 INSERT INTO public.diet_intake_log
                     (member_id, food_name, meal_type, calories_kcal, protein_g, sodium_mg, potassium_mg, phosphorus_mg, intake_date, created_at)
                 VALUES
-                    (%s, %s, 'dinner', %s, %s, %s, %s, %s, CURRENT_DATE, NOW())
+                    (%s, %s, %s, %s, %s, %s, %s, %s, CURRENT_DATE, NOW())
                 """,
                 (
-                    int(current_member["member_id"]),
+                    member_id,
                     req.meal_label,
+                    meal_type,
                     req.calories_kcal,
                     req.protein_g,
                     req.sodium_mg,
@@ -891,9 +1024,9 @@ def log_kidney_recommended_meal(
                 ),
             )
         conn.commit()
-        return {"status": "ok", "logged": req.meal_label}
+        return {"status": "ok", "logged": req.meal_label, "meal_type": meal_type, "items": _load_today_meals(member_id)}
     except Exception as exc:
         conn.rollback()
-        raise HTTPException(status_code=500, detail=f"?? DB ?? ??: {exc}")
+        raise HTTPException(status_code=500, detail=f"식단 DB 기록 실패: {exc}") from None
     finally:
         conn.close()

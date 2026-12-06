@@ -14,6 +14,11 @@ import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import HomePage from "./pages/HomePage";
 import KidneyCdssPage from "./pages/KidneyCdssPage";
+import CareHubPage, {
+  CardioCarePage,
+  ComplicationCarePage,
+  GlucosePredictionPage,
+} from "./pages/CareHubPage";
 import HealthRecordsPage, {
   WearableRegistrationPage,
 } from "./pages/HealthRecordsPage";
@@ -81,6 +86,11 @@ function AppRoutes() {
         <Route element={<AppLayout />}>
           <Route path="/home" element={<HomePage />} />
           <Route path="/diet" element={<KidneyCdssPage />} />
+          <Route path="/care" element={<CareHubPage />} />
+          <Route path="/care/glucose" element={<GlucosePredictionPage />} />
+          <Route path="/care/organs" element={<ComplicationCarePage />} />
+          <Route path="/care/organs/kidney" element={<KidneyCdssPage />} />
+          <Route path="/care/organs/cardio" element={<CardioCarePage />} />
           <Route path="/records" element={<><HealthRecordPage /><HealthRecordsPage heading={false} /></>} />
           <Route path="/records/glucose" element={<TeamGlucosePage />} />
           <Route path="/records/stress" element={<StressPage />} />

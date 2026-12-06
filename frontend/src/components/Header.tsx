@@ -6,6 +6,11 @@ const pageTitles: Record<string, string> = {
   "/home": "FITIF",
   "/glucose": "혈당 관리",
   "/records": "건강기록",
+  "/diet": "신장 부담 · 맞춤 식단",
+  "/care": "맞춤관리",
+  "/care/glucose": "혈당 추이 예측",
+  "/care/organs": "합병증 위험관리",
+  "/care/organs/kidney": "신장 부담 · 맞춤 식단",
   "/chat": "FITIF AI",
   "/profile": "내 정보",
 };
