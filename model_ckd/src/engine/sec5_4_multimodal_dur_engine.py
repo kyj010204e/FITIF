@@ -158,6 +158,7 @@ class EGFRCompositeDUREngine:
         self.dur_dir = dur_dir
         self.food_dir = food_dir
         self.dur_contra_pairs = self._load_dur_contra_db()
+        self.dur_pair_index = self._build_dur_index()
         self.supp_db_df = self._load_supplement_db()
 
     def _load_dur_contra_db(self) -> pd.DataFrame:
@@ -182,31 +183,294 @@ class EGFRCompositeDUREngine:
                 continue
         return pd.DataFrame()
 
+    def _build_dur_index(self) -> pd.DataFrame:
+        df = self.dur_contra_pairs
+        if df.empty:
+            return pd.DataFrame()
+        required = {"성분명A", "제품명A", "성분명B", "제품명B"}
+        if not required.issubset(df.columns):
+            return pd.DataFrame()
+        reason_col = "금기사유" if "금기사유" in df.columns else df.columns[-1]
+        work = df[["성분명A", "제품명A", "성분명B", "제품명B", reason_col]].fillna("").astype(str)
+        grouped = work.groupby(["성분명A", "성분명B"], as_index=False).agg({
+            "제품명A": lambda s: " | ".join(dict.fromkeys(s)),
+            "제품명B": lambda s: " | ".join(dict.fromkeys(s)),
+            reason_col: "first",
+        })
+        grouped["side_a"] = (grouped["성분명A"] + " " + grouped["제품명A"]).str.lower()
+        grouped["side_b"] = (grouped["성분명B"] + " " + grouped["제품명B"]).str.lower()
+        grouped["reason"] = grouped[reason_col].astype(str)
+        return grouped[["성분명A", "성분명B", "side_a", "side_b", "reason"]]
+
+    @staticmethod
+    def _normalize_drug_token(tok: str) -> str:
+        cleaned = re.sub(
+            r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|정|캡슐|밀리그램|그램|%)\b",
+            "",
+            tok,
+            flags=re.IGNORECASE,
+        )
+        return re.sub(r"\s+", " ", cleaned).strip()
+
     def check_official_dur_pair_conflicts(self, tokens: List[str]) -> List[Dict[str, str]]:
-        if self.dur_contra_pairs.empty or len(tokens) < 2:
-            return []
-        cols = self.dur_contra_pairs.columns.tolist()
-        name_cols = [c for c in cols if any(k in c for k in ["성분", "제품", "명"])][:4]
-        if len(name_cols) < 2:
+        idx_df = getattr(self, "dur_pair_index", pd.DataFrame())
+        if idx_df.empty or len(tokens) < 2:
             return []
 
         alerts = []
-        clean_tokens = [t.strip() for t in tokens if len(t.strip()) >= 2]
+        seen_pairs = set()
+        clean_tokens = []
+        for t in tokens:
+            norm = self._normalize_drug_token(t)
+            if len(norm) >= 2:
+                clean_tokens.append(norm)
+
+        sa = idx_df["side_a"]
+        sb = idx_df["side_b"]
         for i in range(len(clean_tokens)):
             for j in range(i + 1, len(clean_tokens)):
                 t1, t2 = clean_tokens[i], clean_tokens[j]
-                sub = self.dur_contra_pairs[
-                    self.dur_contra_pairs[name_cols[0]].astype(str).str.contains(re.escape(t1), na=False)
-                    & self.dur_contra_pairs[name_cols[1]].astype(str).str.contains(re.escape(t2), na=False)
+                key = tuple(sorted([t1.lower(), t2.lower()]))
+                if key in seen_pairs:
+                    continue
+                p1, p2 = re.escape(t1.lower()), re.escape(t2.lower())
+                sub = idx_df[
+                    (sa.str.contains(p1, na=False) & sb.str.contains(p2, na=False))
+                    | (sa.str.contains(p2, na=False) & sb.str.contains(p1, na=False))
                 ]
                 if not sub.empty:
-                    reason = str(sub.iloc[0].get(cols[-1], "식약처 고시 병용금기 조합"))
+                    seen_pairs.add(key)
+                    row = sub.iloc[0]
+                    reason = str(row["reason"]).strip() or "식약처 고시 병용금기 조합"
                     alerts.append({
                         "pair": f"{t1} + {t2}",
                         "source": "한국의약품안전관리원_병용금기약물_20260731.csv",
-                        "detail": reason[:120],
+                        "detail": reason[:180],
                     })
         return alerts
+    def check_renal_combo_conflicts(self, all_tokens: List[str], effective_egfr: float) -> List[Dict[str, Any]]:
+        joined = " ".join(all_tokens).lower()
+        raas_kws = [
+            "텔미사르탄", "telmisartan", "로사르탄", "losartan", "발사르탄", "valsartan",
+            "올메사르탄", "olmesartan", "칸데사르탄", "candesartan", "이르베사르탄", "irbesartan",
+            "라미프릴", "ramipril", "페린도프릴", "perindopril", "에날라프릴", "enalapril",
+            "리시노프릴", "lisinopril", "arb", "acei",
+        ]
+        diuretic_kws = [
+            "푸로세미드", "furosemide", "라식스", "토라세미드", "torasemide",
+            "히드로클로로티아지드", "hydrochlorothiazide", "hctz", "인다파미드", "indapamide",
+            "클로르탈리돈", "chlorthalidone", "스피로노락톤", "spironolactone", "알닥톤",
+            "아밀로라이드", "amiloride", "이뇨제", "diuretic",
+        ]
+        k_sparing_kws = [
+            "스피로노락톤", "spironolactone", "알닥톤", "아밀로라이드", "amiloride",
+            "에플레레논", "eplerenone", "염화칼륨", "케이콘틴",
+        ]
+        nsaid_kws = [
+            "이부프로펜", "ibuprofen", "나프록센", "naproxen", "세레콕시브", "celecoxib",
+            "록소프로펜", "loxoprofen", "덱시부프로펜", "dexibuprofen", "아세클로페낙", "aceclofenac",
+            "디클로페낙", "diclofenac", "메록시캄", "멜록시캄", "meloxicam", "케토프로펜", "ketoprofen",
+            "nsaid", "소염진통",
+        ]
+
+        has_raas = any(k in joined for k in raas_kws)
+        has_diuretic = any(k in joined for k in diuretic_kws)
+        has_k_sparing = any(k in joined for k in k_sparing_kws)
+        has_nsaid = any(k in joined for k in nsaid_kws)
+
+        combo_alerts: List[Dict[str, Any]] = []
+        if has_raas and has_diuretic and has_nsaid:
+            combo_alerts.append({
+                "severity": "CONTRAINDICATED (3제 병용 고위험)",
+                "ingredient": "3제 병용 고위험 (혈압약 + 이뇨제 + 소염진통제)",
+                "threshold_egfr": "전체 구간(Triple Whammy)",
+                "current_effective_egfr": effective_egfr,
+                "mechanism": "혈압약(ARB/ACEi) + 이뇨제 + 소염진통제 3제 병용은 사구체 여과압을 급격히 떨어뜨려 급성 신손상(AKI) 위험을 크게 높입니다.",
+                "action": "소염진통제(이부프로펜 등) 복용을 즉시 중단하고, 통증 시 아세트아미노펜 등 대체약을 의사·약사와 상의하세요.",
+            })
+        elif has_raas and has_nsaid:
+            combo_alerts.append({
+                "severity": "CAUTION (2제 병용 주의)",
+                "ingredient": "2제 병용 주의 (혈압약 + 소염진통제)",
+                "threshold_egfr": "전체 구간",
+                "current_effective_egfr": effective_egfr,
+                "mechanism": "ARB/ACEi 혈압약과 소염진통제를 함께 복용하면 혈압 조절 효과가 떨어지고 콩팥 혈류가 줄어 신기능 저하 위험이 커집니다.",
+                "action": "소염진통제 연속 복용을 피하고 대체 진통제를 약사·의사와 상의하세요.",
+            })
+
+        if has_raas and has_k_sparing:
+            combo_alerts.append({
+                "severity": "CONTRAINDICATED (고칼륨 병용 위험)" if effective_egfr < 60 else "CAUTION (고칼륨 병용 주의)",
+                "ingredient": "고칼륨 병용 주의 (혈압약 + 칼륨보존 이뇨제/칼륨제)",
+                "threshold_egfr": "< 60 고위험",
+                "current_effective_egfr": effective_egfr,
+                "mechanism": "ARB/ACEi 혈압약과 칼륨보존 이뇨제(스피로노락톤 등)·칼륨제 병용 시 혈청 칼륨이 급상승해 부정맥 위험이 커집니다.",
+                "action": "병용 여부를 주치의와 즉시 확인하고 혈청 칼륨(K+) 검사를 받으세요.",
+            })
+        return combo_alerts
+
+    def check_drug_supplement_interactions(
+        self, drug_tokens: List[str], supp_tokens: List[str], effective_egfr: float
+    ) -> List[Dict[str, Any]]:
+        if not drug_tokens or not supp_tokens:
+            return []
+        d_text = " ".join(drug_tokens).lower()
+        s_text = " ".join(supp_tokens).lower()
+
+        rules = [
+            {
+                "drug_kws": [
+                    "아스피린", "aspirin", "아스트릭스", "클로피도그렐", "clopidogrel", "플라빅스",
+                    "와파린", "warfarin", "쿠마딘", "리바록사반", "자렐토", "아픽사반", "엘리퀴스",
+                    "에독사반", "릭시아나", "다비가트란", "실로스타졸", "프레탈", "항혈전", "항응고",
+                ],
+                "supp_kws": [
+                    "오메가3", "오메가-3", "오메가 3", "omega3", "omega-3", "epa", "dha", "크릴오일",
+                    "은행잎", "징코", "ginkgo", "홍삼", "인삼", "비타민e", "비타민 e", "마늘추출",
+                ],
+                "severity": "CONTRAINDICATED (약·건기식 출혈 위험)" if any(k in d_text for k in ["와파린", "warfarin", "리바록사반", "아픽사반", "에독사반"]) else "CAUTION (약·건기식 병용 주의)",
+                "title": "약·건기식 병용 주의 (항혈전제 + 오메가3·홍삼·은행잎 등)",
+                "mechanism": "항혈전제·항응고제와 오메가3·홍삼·은행잎 등을 함께 복용하면 혈소판 응집 억제가 겹쳐 멍·잇몸출혈·위장관 출혈 위험이 커질 수 있습니다.",
+                "action": "처방약은 임의로 중단하지 마시고, 해당 건기식 병용 여부와 수술·치과 시술 전 중단 필요성을 의사·약사와 상의하세요.",
+            },
+            {
+                "drug_kws": ["와파린", "warfarin", "쿠마딘"],
+                "supp_kws": ["비타민k", "비타민 k", "vitamin k", "클로렐라", "스피루리나", "녹즙", "청국장"],
+                "severity": "CONTRAINDICATED (약·건기식 병용 금기)",
+                "title": "약·건기식 병용 금기 (와파린 + 비타민K·클로렐라 등)",
+                "mechanism": "비타민K 함유 건기식·클로렐라·스피루리나는 와파린의 항응고 작용을 상쇄시켜 혈전(피떡) 위험을 높입니다.",
+                "action": "해당 건기식 섭취를 피하고, 이미 복용 중이라면 혈액응고(INR) 수치를 주치의와 확인하세요.",
+            },
+            {
+                "drug_kws": [
+                    "아토르바스타틴", "atorvastatin", "리피토", "로수바스타틴", "rosuvastatin", "크레스토",
+                    "심바스타틴", "simvastatin", "피타바스타틴", "리바로", "프라바스타틴", "스타틴", "statin",
+                ],
+                "supp_kws": ["홍국", "모나콜린", "monacolin", "자몽", "grapefruit"],
+                "severity": "CONTRAINDICATED (약·건기식 병용 금기)",
+                "title": "약·건기식 병용 금기 (고지혈증 스타틴 + 홍국·자몽)",
+                "mechanism": "홍국(모나콜린K)은 스타틴과 유사한 성분으로 약효가 중복되어 근육통·횡문근융해증·간수치 상승 위험이 커집니다.",
+                "action": "홍국·자몽 함유 건기식 복용을 중단하고 주치의·약사와 상의하세요.",
+            },
+            {
+                "drug_kws": [
+                    "로사르탄", "losartan", "텔미사르탄", "telmisartan", "발사르탄", "valsartan",
+                    "올메사르탄", "칸데사르탄", "라미프릴", "페린도프릴", "에날라프릴", "arb", "acei",
+                ],
+                "supp_kws": ["칼륨", "potassium", "노니", "noni", "다시마", "미역귀", "코코넛워터"],
+                "severity": "CONTRAINDICATED (약·건기식 고칼륨 위험)" if effective_egfr < 60 else "CAUTION (약·건기식 병용 주의)",
+                "title": "약·건기식 병용 주의 (혈압약 + 칼륨·노니·다시마)",
+                "mechanism": "ARB/ACEi 혈압약은 칼륨 배출을 줄이므로 고칼륨 건기식과 병용 시 고칼륨혈증·부정맥 위험이 높아집니다.",
+                "action": "고칼륨 건기식 섭취를 중단하고 혈청 칼륨(K+) 수치를 확인하세요.",
+            },
+            {
+                "drug_kws": [
+                    "글리메피리드", "glimepiride", "아마릴", "글리클라지드", "인슐린", "insulin",
+                    "메트포르민", "metformin", "자누메트", "다이아벡스",
+                ],
+                "supp_kws": ["바나바", "코로솔산", "여주", "크롬", "알파리포산"],
+                "severity": "CAUTION (약·건기식 저혈당 주의)",
+                "title": "약·건기식 병용 주의 (혈당약 + 바나바잎·여주 등)",
+                "mechanism": "혈당 강하 기능성 건기식을 당뇨 처방약과 함께 복용하면 혈당이 과도하게 떨어져 저혈당 위험이 생길 수 있습니다.",
+                "action": "복용 초기에는 공복·식후 혈당을 자주 측정하고 저혈당 증상(식은땀·떨림)이 있으면 건기식을 중단하세요.",
+            },
+        ]
+
+        dsi_alerts: List[Dict[str, Any]] = []
+        for r in rules:
+            if any(dk in d_text for dk in r["drug_kws"]) and any(sk in s_text for sk in r["supp_kws"]):
+                dsi_alerts.append({
+                    "severity": r["severity"],
+                    "ingredient": r["title"],
+                    "threshold_egfr": "약·건기식 교차",
+                    "current_effective_egfr": effective_egfr,
+                    "mechanism": r["mechanism"],
+                    "action": r["action"],
+                })
+        return dsi_alerts
+
+    def check_duplicate_class_conflicts(self, drug_tokens: List[str], effective_egfr: float) -> List[Dict[str, Any]]:
+        if len(drug_tokens) < 2:
+            return []
+        joined = " ".join(drug_tokens).lower()
+        class_groups = [
+            {
+                "label": "소염진통제 (NSAIDs)",
+                "reason": "동일한 소염진통제 계열 약물을 2종 이상 중복 복용하면 위장관 출혈과 급성 신손상(AKI) 위험이 급격히 높아집니다.",
+                "action": "중복된 소염진통제 중 1가지만 남기거나 복용을 중단하고 의사·약사와 상의하세요.",
+                "members": [
+                    ("이부프로펜", ["이부프로펜", "ibuprofen", "애드빌", "이지엔"]),
+                    ("나프록센", ["나프록센", "naproxen", "탁센"]),
+                    ("세레콕시브", ["세레콕시브", "celecoxib", "쎄레브렉스"]),
+                    ("록소프로펜", ["록소프로펜", "loxoprofen", "록소닌"]),
+                    ("덱시부프로펜", ["덱시부프로펜", "dexibuprofen"]),
+                    ("아세클로페낙", ["아세클로페낙", "aceclofenac", "에어탈"]),
+                    ("디클로페낙", ["디클로페낙", "diclofenac"]),
+                    ("멜록시캄", ["멜록시캄", "메록시캄", "meloxicam"]),
+                    ("케토프로펜", ["케토프로펜", "ketoprofen"]),
+                ],
+            },
+            {
+                "label": "혈압약 (ARB / ACEi)",
+                "reason": "ARB·ACEi 계열 혈압약을 2종 이상 중복 병용하면 저혈압, 고칼륨혈증 및 신기능 급락 위험이 커져 병용이 권고되지 않습니다.",
+                "action": "임의로 모두 중단하지 마시고, 중복 처방 여부를 주치의·약사에게 즉시 확인하세요.",
+                "members": [
+                    ("로사르탄", ["로사르탄", "losartan", "코자"]),
+                    ("텔미사르탄", ["텔미사르탄", "telmisartan", "미카르디스", "트윈스타"]),
+                    ("발사르탄", ["발사르탄", "valsartan", "디오반", "엑스포지"]),
+                    ("올메사르탄", ["올메사르탄", "olmesartan", "올메텍"]),
+                    ("칸데사르탄", ["칸데사르탄", "candesartan", "아타칸"]),
+                    ("이르베사르탄", ["이르베사르탄", "irbesartan", "아프로벨"]),
+                    ("피마사르탄", ["피마사르탄", "fimasartan", "카나브"]),
+                    ("라미프릴", ["라미프릴", "ramipril"]),
+                    ("페린도프릴", ["페린도프릴", "perindopril"]),
+                    ("에날라프릴", ["에날라프릴", "enalapril"]),
+                    ("리시노프릴", ["리시노프릴", "lisinopril"]),
+                ],
+            },
+            {
+                "label": "이뇨제",
+                "reason": "이뇨제 계열을 중복 복용하면 탈수, 전해질 불균형(저칼륨/고칼륨), 신전성 신기능 저하 위험이 커집니다.",
+                "action": "부종 조절 목적의 의도된 병용인지 주치의·약사와 확인하세요.",
+                "members": [
+                    ("푸로세미드", ["푸로세미드", "furosemide", "라식스"]),
+                    ("토라세미드", ["토라세미드", "torasemide"]),
+                    ("히드로클로로티아지드", ["히드로클로로티아지드", "hydrochlorothiazide", "hctz"]),
+                    ("인다파미드", ["인다파미드", "indapamide"]),
+                    ("클로르탈리돈", ["클로르탈리돈", "chlorthalidone"]),
+                    ("스피로노락톤", ["스피로노락톤", "spironolactone", "알닥톤"]),
+                ],
+            },
+            {
+                "label": "고지혈증약 (스타틴)",
+                "reason": "스타틴 계열 약물을 중복 복용하면 근육병증(근육통·횡문근융해증) 및 간수치 상승 위험이 크게 높아집니다.",
+                "action": "중복 처방 여부를 의사·약사에게 즉시 확인하세요.",
+                "members": [
+                    ("아토르바스타틴", ["아토르바스타틴", "atorvastatin", "리피토"]),
+                    ("로수바스타틴", ["로수바스타틴", "rosuvastatin", "크레스토"]),
+                    ("심바스타틴", ["심바스타틴", "simvastatin"]),
+                    ("피타바스타틴", ["피타바스타틴", "pitavastatin", "리바로"]),
+                    ("프라바스타틴", ["프라바스타틴", "pravastatin"]),
+                ],
+            },
+        ]
+
+        dup_alerts: List[Dict[str, Any]] = []
+        for grp in class_groups:
+            matched = []
+            for canonical, kws in grp["members"]:
+                if any(k in joined for k in kws):
+                    matched.append(canonical)
+            if len(matched) >= 2:
+                dup_alerts.append({
+                    "severity": "CONTRAINDICATED (동일 계열 중복 병용)",
+                    "ingredient": f"동일 계열 중복 ({grp['label']}: {' + '.join(matched)})",
+                    "threshold_egfr": "전체 구간(중복 금기)",
+                    "current_effective_egfr": effective_egfr,
+                    "mechanism": grp["reason"],
+                    "action": grp["action"],
+                })
+        return dup_alerts
 
     def evaluate(
         self,
@@ -246,6 +510,17 @@ class EGFRCompositeDUREngine:
                         "mechanism": rule["mechanism"],
                         "action": rule["action_caution"],
                     })
+
+        # 1-b) 신장 특화 3제(Triple Whammy) · 2제 병용금기 평가 (최상단 배치)
+        combo_alerts = self.check_renal_combo_conflicts(all_tokens, effective_egfr)
+        dup_alerts = self.check_duplicate_class_conflicts(drug_tokens, effective_egfr)
+        dsi_alerts = self.check_drug_supplement_interactions(drug_tokens, supp_tokens, effective_egfr)
+        if dsi_alerts:
+            drug_alerts = dsi_alerts + drug_alerts
+        if dup_alerts:
+            drug_alerts = dup_alerts + drug_alerts
+        if combo_alerts:
+            drug_alerts = combo_alerts + drug_alerts
 
         # 2) 공식 심평원/안전관리원 병용금기 DB 매칭
         official_dur_alerts = self.check_official_dur_pair_conflicts(all_tokens)

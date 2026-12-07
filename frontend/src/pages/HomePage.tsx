@@ -10,6 +10,7 @@ import { useHealthSummary } from "../health/useHealthSummary";
 import { getStressDate } from "../stress/stressRecords";
 import { homeHealthCards } from "./homeHealthCards";
 import { getSummaryPeriod, type SummaryPeriod } from "./homeSummaryPeriod";
+import DailyHealthNotebook from "../components/DailyHealthNotebook";
 import "./HomePage.css";
 
 const DAY = 24 * 3_600_000;
@@ -74,7 +75,32 @@ function DateRecords({ selected, today }: { selected: number; today: number }) {
 
   return (
     <section className="home-date-records" aria-labelledby="home-date-title">
-      <h2 id="home-date-title" aria-live="polite">{shortDate.format(selected)} 건강기록</h2>
+      <Link
+        to="/records"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          textDecoration: "none",
+          color: "inherit",
+        }}
+      >
+        <h2 id="home-date-title" aria-live="polite" style={{ margin: 0 }}>
+          {shortDate.format(selected)} 건강기록
+        </h2>
+        <span
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "2px",
+            fontSize: "12px",
+            fontWeight: 600,
+            color: "#0f766e",
+          }}
+        >
+          전체 보기 <ChevronRight size={15} aria-hidden="true" />
+        </span>
+      </Link>
       {selected > today ? <p className="home-card-status">아직 기록할 수 없는 날짜예요.</p> : (
         <>
           <ul className="home-record-list">
@@ -97,6 +123,7 @@ function DateRecords({ selected, today }: { selected: number; today: number }) {
               <div className="home-record-value"><PressurePreview period={period} /></div>
             </li>
           </ul>
+          <DailyHealthNotebook date={date} />
           <Link className="home-record-link" to={calendarDateLink("/chat/record", date)}>채팅으로 기록</Link>
         </>
       )}
@@ -191,9 +218,9 @@ export default function HomePage() {
         )}
       </section>
 
-      <Link to="/diet" className="home-kidney-card" aria-label="신장 상태와 식단 상세 보기">
-        <div><strong>신장 상태와 식단</strong><span>검증 중</span></div>
-        <p>신장 상태와 식단 분석 화면 보기</p>
+      <Link to="/diet" className="home-kidney-card" aria-label="내 신장 상태 · 부담 점검 상세 보기">
+        <div><strong>내 신장 상태 · 부담 점검</strong><span>점검 전</span></div>
+        <p>혈당·혈압·복용약 기반 90일 신장 부담 확인하기</p>
       </Link>
 
       <DateRecords selected={selected} today={today} />
