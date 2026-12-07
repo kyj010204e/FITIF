@@ -1,14 +1,15 @@
 import logging
 from contextlib import closing
 from datetime import date
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import psycopg2
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from pydantic import BaseModel, Field
 
 from ..database import get_connection, get_write_connection
 from .auth import get_current_member, owned_member_id
+from .profile_health_ocr import complete_ocr_health_record, load_ocr_health_records
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/profile/health", tags=["Profile Health"])
@@ -139,7 +140,17 @@ def get_profile_health(current_member: dict[str, Any] = Depends(get_current_memb
         logger.warning("Failed to load profile health: %s", exc)
         raise HTTPException(status_code=500, detail="건강 정보를 불러오지 못했습니다.") from exc
 
-    return {"diagnoses": diagnoses, "medications": medications}
+    ocr_records = load_ocr_health_records(member_id)
+    return {
+        "diagnoses": [
+            *({**record, "source": "ocr"} for record in ocr_records["diagnoses"]),
+            *({**record, "source": "manual"} for record in diagnoses),
+        ],
+        "medications": [
+            *({**record, "source": "ocr"} for record in ocr_records["medications"]),
+            *({**record, "source": "manual"} for record in medications),
+        ],
+    }
 
 
 @router.post("/diagnoses")
@@ -193,28 +204,32 @@ def add_medication(req: MedicationCreateRequest, current_member: dict[str, Any] 
 
 @router.put("/{collection}/{item_id}/completion")
 def complete_profile_health_item(
-    collection: str,
-    item_id: int,
+    collection: Literal["diagnoses", "medications"],
+    item_id: Annotated[int, Path(gt=0, le=9223372036854775807)],
     current_member: dict[str, Any] = Depends(get_current_member),
+    source: Literal["ocr", "manual"] = "ocr",
 ):
-    _ensure_profile_health_tables()
     member_id = owned_member_id(current_member)
+    # 출처를 보내지 않는 기존 클라이언트는 OCR 완료 API를 사용한다.
+    if source == "ocr":
+        complete_ocr_health_record(collection, item_id, member_id)
+        return Response(status_code=204)
+
+    _ensure_profile_health_tables()
     if collection == "diagnoses":
         sql = """
             UPDATE public.member_diagnosis_profile
-            SET status = 'resolved', resolved_on = CURRENT_DATE
-            WHERE id = %s AND member_id = %s AND status = 'active'
-            RETURNING id
-        """
-    elif collection == "medications":
-        sql = """
-            UPDATE public.member_medication_profile
-            SET status = 'finished', confirmed_on = CURRENT_DATE
-            WHERE id = %s AND member_id = %s AND status != 'finished'
+            SET status = 'resolved', resolved_on = COALESCE(resolved_on, CURRENT_DATE)
+            WHERE id = %s AND member_id = %s AND status IN ('active', 'resolved')
             RETURNING id
         """
     else:
-        raise HTTPException(status_code=400, detail="지원하지 않는 항목입니다.")
+        sql = """
+            UPDATE public.member_medication_profile
+            SET status = 'finished', confirmed_on = COALESCE(confirmed_on, CURRENT_DATE)
+            WHERE id = %s AND member_id = %s AND status IN ('active', 'finished')
+            RETURNING id
+        """
 
     try:
         with closing(get_write_connection()) as conn, conn, conn.cursor() as cur:
@@ -224,15 +239,17 @@ def complete_profile_health_item(
                 raise HTTPException(status_code=404, detail="항목을 찾을 수 없거나 이미 종료되었습니다.")
     except HTTPException:
         raise
-    except psycopg2.Error as exc:
-        raise HTTPException(status_code=500, detail=f"상태 변경 실패: {exc}") from exc
+    except (psycopg2.Error, RuntimeError):
+        logger.warning("Could not complete manual health record")
+        raise HTTPException(status_code=503, detail="상태를 저장하지 못했어요.") from None
     return {"status": "ok", "id": item_id}
 
 
 @router.delete("/{collection}/{item_id}")
 def delete_profile_health_item(
-    collection: str,
-    item_id: int,
+    collection: Literal["diagnoses", "medications"],
+    item_id: Annotated[int, Path(gt=0, le=9223372036854775807)],
+    source: Literal["manual"],
     current_member: dict[str, Any] = Depends(get_current_member),
 ):
     _ensure_profile_health_tables()
@@ -241,14 +258,13 @@ def delete_profile_health_item(
         "public.member_diagnosis_profile"
         if collection == "diagnoses"
         else "public.member_medication_profile"
-        if collection == "medications"
-        else None
     )
-    if not table:
-        raise HTTPException(status_code=400, detail="지원하지 않는 항목입니다.")
     try:
         with closing(get_write_connection()) as conn, conn, conn.cursor() as cur:
             cur.execute(f"DELETE FROM {table} WHERE id = %s AND member_id = %s", (item_id, member_id))
-    except psycopg2.Error as exc:
-        raise HTTPException(status_code=500, detail=f"삭제 실패: {exc}") from exc
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="기록을 찾을 수 없어요.")
+    except (psycopg2.Error, RuntimeError):
+        logger.warning("Could not delete manual health record")
+        raise HTTPException(status_code=503, detail="기록을 삭제하지 못했어요.") from None
     return {"status": "ok", "deleted_id": item_id}

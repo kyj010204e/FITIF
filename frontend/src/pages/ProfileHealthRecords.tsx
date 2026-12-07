@@ -2,8 +2,11 @@ import { useEffect, useState } from "react";
 import { useAuth } from "../auth/useAuth";
 import { RECORDS_CHANGED } from "../measurementApi";
 
+type RecordSource = "ocr" | "manual";
+
 type Diagnosis = {
   id: number;
+  source: RecordSource;
   name: string;
   code: string | null;
   recorded_on: string;
@@ -13,6 +16,7 @@ type Diagnosis = {
 
 type Medication = {
   id: number;
+  source: RecordSource;
   name: string;
   dose: string | null;
   frequency: string | null;
@@ -25,6 +29,13 @@ type Medication = {
 type HealthRecords = { diagnoses: Diagnosis[]; medications: Medication[] };
 
 const API = "/api/profile/health";
+const MEDICATION_STATUS: Record<Medication["status"], string> = {
+  active: "복용 중",
+  expired: "복용 기간 지남",
+  finished: "복용 종료",
+  scheduled: "복용 예정",
+  unknown: "복용 기간 미확인",
+};
 
 export default function ProfileHealthRecords() {
   const { token } = useAuth();
@@ -107,12 +118,12 @@ export default function ProfileHealthRecords() {
     }
   };
 
-  const handleComplete = async (collection: "diagnoses" | "medications", id: number) => {
+  const handleComplete = async (collection: "diagnoses" | "medications", record: Diagnosis | Medication) => {
     if (!token || saving) return;
     setSaving(true);
     setFeedback(null);
     try {
-      const res = await fetch(`${API}/${collection}/${id}/completion`, {
+      const res = await fetch(`${API}/${collection}/${record.id}/completion?source=${record.source}`, {
         method: "PUT",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -132,7 +143,7 @@ export default function ProfileHealthRecords() {
     setSaving(true);
     setFeedback(null);
     try {
-      const res = await fetch(`${API}/${collection}/${id}`, {
+      const res = await fetch(`${API}/${collection}/${id}?source=manual`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -147,7 +158,7 @@ export default function ProfileHealthRecords() {
   };
 
   const activeDiagnoses = records?.diagnoses.filter((d) => d.status === "active") ?? [];
-  const activeMeds = records?.medications.filter((m) => m.status === "active" || m.status === "expired") ?? [];
+  const currentMeds = records?.medications.filter((m) => m.status !== "finished") ?? [];
   const pastDiagnoses = records?.diagnoses.filter((d) => d.status !== "active") ?? [];
   const pastMeds = records?.medications.filter((m) => m.status === "finished") ?? [];
 
@@ -218,26 +229,26 @@ export default function ProfileHealthRecords() {
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
             {activeDiagnoses.map((d) => (
-              <div key={d.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", padding: "8px 10px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px" }}>
+              <div key={`${d.source}-${d.id}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", padding: "8px 10px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px" }}>
                 <div>
                   <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>{d.name}</div>
-                  <div style={{ fontSize: "11px", color: "#64748b" }}>등록 {d.recorded_on}</div>
+                  <div style={{ fontSize: "11px", color: "#64748b" }}>{d.source === "ocr" ? "의료문서" : "직접 입력"} · {d.recorded_on}</div>
                 </div>
                 <div style={{ display: "flex", gap: "5px" }}>
                   <button
                     type="button"
-                    onClick={() => void handleComplete("diagnoses", d.id)}
+                    onClick={() => void handleComplete("diagnoses", d)}
                     style={{ padding: "4px 8px", borderRadius: "7px", border: "1px solid #cbd5e1", background: "#fff", fontSize: "11.5px", fontWeight: 700, color: "#334155", cursor: "pointer" }}
                   >
                     완치
                   </button>
-                  <button
+                  {d.source === "manual" && <button
                     type="button"
                     onClick={() => void handleDelete("diagnoses", d.id)}
                     style={{ padding: "4px 8px", borderRadius: "7px", border: "1px solid #fecaca", background: "#fff", fontSize: "11.5px", fontWeight: 700, color: "#dc2626", cursor: "pointer" }}
                   >
                     삭제
-                  </button>
+                  </button>}
                 </div>
               </div>
             ))}
@@ -248,7 +259,7 @@ export default function ProfileHealthRecords() {
       {/* 2. 복용 중인 약물 */}
       <div style={{ paddingTop: "12px", borderTop: "1px solid #f1f5f9" }}>
         <div style={{ fontSize: "13px", fontWeight: 800, color: "#1e293b", marginBottom: "6px" }}>
-          복용 중인 약물 ({activeMeds.length}건)
+          약물 기록 ({currentMeds.length}건)
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginBottom: "8px" }}>
           <div style={{ display: "flex", gap: "6px" }}>
@@ -279,33 +290,36 @@ export default function ProfileHealthRecords() {
             style={{ width: "100%", boxSizing: "border-box", padding: "7px 10px", borderRadius: "9px", border: "1px solid #e2e8f0", fontSize: "12px", background: "#f8fafc" }}
           />
         </div>
-        {activeMeds.length === 0 ? (
+        {currentMeds.length === 0 ? (
           <div style={{ fontSize: "12px", color: "#94a3b8", padding: "6px 2px" }}>등록된 복용 약물이 없어요.</div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-            {activeMeds.map((m) => (
-              <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", padding: "8px 10px", background: "#f0fdfa", border: "1px solid #ccfbf1", borderRadius: "10px" }}>
+            {currentMeds.map((m) => (
+              <div key={`${m.source}-${m.id}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", padding: "8px 10px", background: "#f0fdfa", border: "1px solid #ccfbf1", borderRadius: "10px" }}>
                 <div>
                   <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>{m.name}</div>
                   <div style={{ fontSize: "11px", color: "#475569" }}>
                     {m.dose ? `${m.dose} · ` : ""}시작 {m.started_on}
                   </div>
+                  <div style={{ fontSize: "11px", color: "#475569" }}>
+                    {m.source === "ocr" ? "의료문서" : "직접 입력"} · {MEDICATION_STATUS[m.status]}
+                  </div>
                 </div>
                 <div style={{ display: "flex", gap: "5px" }}>
-                  <button
+                  {(m.source === "manual" || m.status === "expired") && <button
                     type="button"
-                    onClick={() => void handleComplete("medications", m.id)}
+                    onClick={() => void handleComplete("medications", m)}
                     style={{ padding: "4px 8px", borderRadius: "7px", border: "1px solid #cbd5e1", background: "#fff", fontSize: "11.5px", fontWeight: 700, color: "#334155", cursor: "pointer" }}
                   >
                     종료
-                  </button>
-                  <button
+                  </button>}
+                  {m.source === "manual" && <button
                     type="button"
                     onClick={() => void handleDelete("medications", m.id)}
                     style={{ padding: "4px 8px", borderRadius: "7px", border: "1px solid #fecaca", background: "#fff", fontSize: "11.5px", fontWeight: 700, color: "#dc2626", cursor: "pointer" }}
                   >
                     삭제
-                  </button>
+                  </button>}
                 </div>
               </div>
             ))}
@@ -321,10 +335,10 @@ export default function ProfileHealthRecords() {
           </summary>
           <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "6px" }}>
             {pastDiagnoses.map((d) => (
-              <div key={`pd-${d.id}`}>[완치] {d.name} ({d.resolved_on ?? d.recorded_on})</div>
+              <div key={`pd-${d.source}-${d.id}`}>[{d.status === "resolved" ? "완치" : "이전 진단"}] {d.name} ({d.resolved_on ?? d.recorded_on})</div>
             ))}
             {pastMeds.map((m) => (
-              <div key={`pm-${m.id}`}>[종료] {m.name} ({m.confirmed_on ?? m.started_on})</div>
+              <div key={`pm-${m.source}-${m.id}`}>[종료] {m.name} ({m.confirmed_on ?? m.started_on})</div>
             ))}
           </div>
         </details>

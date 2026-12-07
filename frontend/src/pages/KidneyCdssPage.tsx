@@ -202,45 +202,11 @@ function getActionGuide(gIdx: number, delta: number, hasNsaid: boolean, totalK: 
   return lines;
 }
 
-const MODEL_FEATURE_FIELDS: Array<{
-  key: string;
-  label: string;
-  step: string;
-  autoHint?: string;
-}> = [
-  { key: "delta_t_days", label: "예측 기간 (일)", step: "1" },
-  { key: "f1_glycemic_cv", label: "혈당 변동성 CV", step: "0.1", autoHint: "혈당 자동" },
-  { key: "f2_glycemic_iauc", label: "혈당 스파이크 iAUC", step: "0.1", autoHint: "혈당 자동" },
-  { key: "f3_tir_out_rate", label: "혈당 목표 이탈률", step: "0.01", autoHint: "혈당 자동" },
-  { key: "f4_drug_pk_load", label: "약물 신장 배설 부담", step: "0.01", autoHint: "약물 자동" },
-  { key: "f5_oct2_nsaid_score", label: "소염진통제·OCT2", step: "0.01", autoHint: "약물 자동" },
-  { key: "f6_sodium_excess", label: "나트륨 과다 지수", step: "0.01", autoHint: "식단 자동" },
-  { key: "f7_potassium_load", label: "칼륨 부하 지수", step: "0.01", autoHint: "식단 자동" },
-  { key: "f8_protein_phos_load", label: "단백질·인 부하", step: "0.01", autoHint: "식단 자동" },
-  { key: "f9_hemodynamic_load", label: "혈압·혈역학 부담", step: "0.01", autoHint: "혈압 자동" },
-  { key: "total_renal_burden_index", label: "종합 신장 부담 지수", step: "0.01" },
-];
-
-const DEFAULT_MODEL_FEATURES: Record<string, string> = {
-  delta_t_days: "90",
-  f1_glycemic_cv: "24",
-  f2_glycemic_iauc: "65",
-  f3_tir_out_rate: "0.15",
-  f4_drug_pk_load: "0.25",
-  f5_oct2_nsaid_score: "0.15",
-  f6_sodium_excess: "0.85",
-  f7_potassium_load: "0.45",
-  f8_protein_phos_load: "0.65",
-  f9_hemodynamic_load: "0.35",
-  total_renal_burden_index: "0.72",
-};
-
 export default function KidneyCdssPage() {
   const { token } = useAuth();
   const [baselineEgfr, setBaselineEgfr] = useState("50");
   const [weightKg, setWeightKg] = useState("");
   const [uacrMgG, setUacrMgG] = useState("");
-  const [modelFeatures, setModelFeatures] = useState<Record<string, string>>(DEFAULT_MODEL_FEATURES);
   const [featureSources, setFeatureSources] = useState<Record<string, string>>({});
   const [recentGlucose, setRecentGlucose] = useState("");
   const [recentSbp, setRecentSbp] = useState("");
@@ -269,7 +235,6 @@ export default function KidneyCdssPage() {
   const [result, setResult] = useState<KidneyEvaluateResponse | null>(null);
 
   const initialReserveRef = useRef<number | null>(null);
-  const autoRanRef = useRef(false);
 
   const runEvaluate = async (
     nextExcluded: string[],
@@ -419,16 +384,6 @@ export default function KidneyCdssPage() {
           if (ctx?.sources && typeof ctx.sources === "object") {
             setFeatureSources(ctx.sources);
           }
-          setModelFeatures((prev) => {
-            const next = { ...prev };
-            for (const f of MODEL_FEATURE_FIELDS) {
-              if (pf[f.key] != null) {
-                const rawVal = Number(pf[f.key]);
-                next[f.key] = f.key === "delta_t_days" && rawVal <= 1 ? "90" : String(Math.round(rawVal * 100) / 100);
-              }
-            }
-            return next;
-          });
         })
         .catch(() => {});
 

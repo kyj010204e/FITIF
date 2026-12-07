@@ -49,7 +49,6 @@ export default function DailyHealthNotebook({ date }: { date: string }) {
   const { token } = useAuth();
   const [viewMode, setViewMode] = useState<ViewMode>("timeline");
   const [editingSlot, setEditingSlot] = useState<SlotKey | null>(null);
-  const [kidneySummary, setKidneySummary] = useState<{ egfr?: number; drugs?: string[] }>({});
   const [autoGlucose, setAutoGlucose] = useState<Partial<Record<SlotKey, { pre?: string; post?: string }>>>({});
   const [autoMeals, setAutoMeals] = useState<Partial<Record<SlotKey, string>>>({});
 
@@ -106,20 +105,6 @@ export default function DailyHealthNotebook({ date }: { date: string }) {
           mapped[slot] = cur;
         }
         setAutoGlucose(mapped);
-      })
-      .catch(() => {});
-
-    fetch("/api/kidney/context", {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: controller.signal,
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((ctx) => {
-        if (!ctx) return;
-        setKidneySummary({
-          egfr: ctx.patient_features?.baseline_egfr ?? ctx.baseline_egfr ?? ctx.egfr,
-          drugs: Array.isArray(ctx.drug_tokens) ? ctx.drug_tokens : [],
-        });
       })
       .catch(() => {});
 
