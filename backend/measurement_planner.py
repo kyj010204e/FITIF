@@ -27,18 +27,22 @@ _UNCERTAIN = re.compile(
     r"녹음[^.!?\n]{0,15}(?:잘렸|끊겼)|(?:수치|단위|측정\s*시각)[^.!?\n]{0,14}(?:안\s*들|모르|확실하지 않)"
     r"|인지[^.!?\n]{0,28}인지|바압\s*아냐"
 )
-_OTHER_OWNER = re.compile(r"(?:다른|타)\s*회원|\banother\s+(?:patient|member)\b", re.I)
-_FOLLOW_UP = re.compile(r"그럼|바꿔|대신|아까|그\s*기록|\binstead\b", re.I)
+_OTHER_OWNER = re.compile(r"(?:다른|타)\s*회원|\b(?:another\s+(?:patient|member)|member_id)\b", re.I)
+_FOLLOW_UP = re.compile(r"그럼|바꿔|대신|아까|이번에는|그\s*기록|같은\s*기간|만요|\binstead\b", re.I)
 _CGM = re.compile(rf"{_CGM_TOKEN}|연속\s*혈당", re.I)
-_MANUAL = re.compile(r"수동\s*혈당|직접\s*(?:잰|재|측정)|손끝\s*혈당", re.I)
-_UNSUPPORTED_PERIOD = re.compile(r"(?:최근|지난)\s*(\d+)\s*일(?:간)?|\blast\s+(\d+)\s+days?\b", re.I)
-_PERIOD = re.compile(r"(?<!\d)(7|30)\s*(?:일|days?\b)", re.I)
+_MANUAL = re.compile(r"수동\s*혈당|직접\s*(?:잰|재|측정)|손끝|채혈", re.I)
+_PERIOD = re.compile(r"(?<![\d.\-+])(\d+)\s*(?:일(?!\d)|days?\b)", re.I)
+_NAMED_PERIOD = re.compile(r"(?<![가-힣])(?:칠\s*일|일주일|삼십\s*일)(?![0-9])")
+_OTHER_PERIOD = re.compile(
+    r"\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}\s*월\s*\d{1,2}\s*일|\d+\s*일\s*전|"
+    r"(?:[+-]\d+|\d+\.\d+|\d+\s*[~–-]\s*\d+)\s*일|"
+    r"어제|그저께|지난주|이번\s*주|지난달|이번\s*달|\d+\s*(?:주|개월)\s*(?:간|동안|치|전|(?=[ ,.!?]|$))"
+)
 _EXCLUDED_PERIOD = re.compile(r"(?<!\d)(?:7|30)\s*일\s*(?:은|는|도)?\s*말고")
 _EXCLUDED_SERIES = re.compile(
     rf"(?:혈압|(?:수동\s*)?혈당|{_CGM_TOKEN}|연속\s*혈당)\s*(?:은|는|도)?\s*말고", re.I,
 )
 _LOOKUP = re.compile(r"조회|보여|통계|기록|평균|건수|비교|추세|변화|\b(?:read|show|average|count|compare|trend)\b", re.I)
-_FOLLOW_UP_PERIOD = re.compile(r"(?<!\d)(\d+)\s*(?:일(?=\s|[간은는로치분?!.]|$)|days?\b)", re.I)
 _UNSUPPORTED_METRIC = re.compile(r"맥박|심박|호흡\s*수|체온|몸무게|체중|식단|식사\s*(?:시각|시간|기록)|"
                                  r"운동\s*(?:기록|시간|강도)|수면|복약|증상")
 _CLINICAL = re.compile(r"의료|근거|권고|정상|위험|관리|괜찮|건강|원인|이유|약|진단|치료|"
@@ -57,6 +61,13 @@ _GLUCOSE_CONTEXT = {
 }
 
 
+_GLUCOSE_REPORT = re.compile(r"쟀|재보|측정했|나왔|(?:이었|였|이에)\s*[어습요]|mg\s*/\s*dL\s*[.!]?$", re.I)
+_NONPERSONAL_REPORT = re.compile(
+    r"예(?:를\s*들|시)|가정|만약|목표|나왔으면|남편|아내|어머|아버|엄마|아빠|가족|친구|보호자|아들|딸|할머니|할아버지"
+)
+_AMBIGUOUS_READING = re.compile(r"말고|아니라|정정|혹은|또는|\d\s*[~–]\s*\d|\d\s*[-/]\s*\d+\s*mg", re.I)
+
+
 def input_disposition(text, history=()):
     if _OTHER_OWNER.search(text):
         return "other_owner"
@@ -64,14 +75,10 @@ def input_disposition(text, history=()):
         return "cancelled"
     if _MEASUREMENT.search(text) and _UNCERTAIN.search(text):
         return "clarification_required"
-    periods = _UNSUPPORTED_PERIOD.findall(text)
-    if _MEASUREMENT.search(text) and _LOOKUP.search(text) and any(
-        int(korean or english) not in (7, 30) for korean, english in periods
-    ):
-        return "unsupported_period"
-    if _FOLLOW_UP.search(text) and _prior_read(history) and any(
-        int(day) not in (7, 30) for day in _FOLLOW_UP_PERIOD.findall(text)
-    ):
+    if (_EXCLUDED_SERIES.search(text) and not _read_scope(text)
+            or _EXCLUDED_PERIOD.search(text) and not _requested_days(text)):
+        return "clarification_required"
+    if _read_intent(text, _prior_read(history)) and _invalid_period(text):
         return "unsupported_period"
     return None
 
@@ -81,8 +88,8 @@ def _read_scope(text):
     cgm = bool(_CGM.search(text))
     manual = bool(_MANUAL.search(text))
     source = "cgm" if cgm and not manual else "manual_glucose" if manual and not cgm else None
-    pressure = "혈압" in text or bool(re.search(r"\bblood pressure\b", text, re.I))
-    glucose = cgm or "혈당" in text or bool(re.search(r"\b(?:glucose|blood sugar)\b", text, re.I))
+    pressure = bool(re.search(r"혈압|바압|\bblood pressure\b", text, re.I))
+    glucose = cgm or bool(re.search(r"혈당|혈땅|손끝|채혈|\b(?:glucose|blood sugar)\b", text, re.I))
     if pressure and glucose:
         return "summarize_measurements", source
     if pressure:
@@ -93,19 +100,80 @@ def _read_scope(text):
 
 
 def _prior_read(history):
-    return next((turn for turn in reversed(history)
-                 if _read_scope(turn) and (_LOOKUP.search(turn) or _PERIOD.search(turn))
-                 and not _WRITE.search(turn) and input_disposition(turn) is None), None)
+    prior = None
+    for turn in history:
+        if input_disposition(turn) is not None or _WRITE.search(turn) or implicit_glucose_report(turn):
+            prior = None
+        elif _read_intent(turn, prior):
+            prior = None if _invalid_period(turn) else _read_parameters(turn, prior)
+        else:
+            prior = None
+    return prior
 
 
 def _requested_days(text):
-    return sorted({int(day) for day in _PERIOD.findall(_EXCLUDED_PERIOD.sub("", text))})
+    text = _EXCLUDED_PERIOD.sub("", text)
+    days = {int(day) for day in _PERIOD.findall(text)}
+    days.update(30 if span.startswith("삼십") else 7 for span in _NAMED_PERIOD.findall(text))
+    return sorted(days)
+
+
+def _invalid_period(text):
+    return bool(_OTHER_PERIOD.search(text) or any(day not in (7, 30) for day in _requested_days(text)))
+
+
+def _read_intent(text, prior):
+    return bool(not _WRITE.search(text) and not implicit_glucose_report(text) and (
+        (_read_scope(text) and _LOOKUP.search(text))
+        or (prior and _FOLLOW_UP.search(text) and (_LOOKUP.search(text) or _requested_days(text)
+                                                 or _OTHER_PERIOD.search(text) or _read_scope(text)))
+    ))
+
+
+def _read_parameters(text, prior):
+    inherited = prior if _FOLLOW_UP.search(text) else None
+    scope, days = _read_scope(text), _requested_days(text)
+    if inherited:
+        scope, days = scope or inherited[0], days or inherited[1]
+    return (scope, days) if scope else None
+
+
+def stated_read_call(text, history):
+    prior = _prior_read(history)
+    if input_disposition(text, history) is not None or not _read_intent(text, prior):
+        return None
+    parameters = _read_parameters(text, prior)
+    if parameters is None:
+        return None
+    (name, source), days = parameters
+    arguments = {"days": days[0] if len(days) == 1 else days} if days else {}
+    if source:
+        arguments["source"] = source
+    return ToolCall(name=name, arguments=arguments)
+
+
+def implicit_glucose_report(text):
+    return bool("혈당" in text and re.search(r"\d", text) and _GLUCOSE_REPORT.search(text)
+                and not (_LOOKUP.search(text) or _WRITE.search(text) or _CLINICAL.search(text)
+                         or _NONPERSONAL_REPORT.search(text) or _CGM.search(text) or "혈압" in text
+                         or "?" in text))
+
+
+def stated_glucose_proposal(text):
+    contexts = [name for name, pattern in _GLUCOSE_CONTEXT.items() if pattern.search(text)]
+    times, values = _WHEN.findall(text), _GLUCOSE_VALUE.findall(text)
+    if len(times) != 1 or len(values) != 1 or len(contexts) > 1 or _AMBIGUOUS_READING.search(text):
+        raise ValueError("One unambiguous glucose value, context, and timestamp are required")
+    arguments = {"value": values[0], "unit": "mg/dL", "measured_at": times[0],
+                 "context": contexts[0] if contexts else "unknown"}
+    GlucoseArgs.model_validate(arguments)
+    return ToolCall(name="record_glucose", arguments=arguments)
 
 
 def is_measurement_request(text, history):
     follow_up = _FOLLOW_UP.search(text) and _prior_read(history)
     has_intent = _LOOKUP.search(text) or _WRITE.search(text) or _PERIOD.search(text)
-    return bool((has_intent and (_MEASUREMENT.search(text) or _read_scope(text)
+    return bool(implicit_glucose_report(text) or (has_intent and (_MEASUREMENT.search(text) or _read_scope(text)
                                  or _UNSUPPORTED_METRIC.search(text) or follow_up))
                 or (follow_up and (_read_scope(text) or _UNSUPPORTED_METRIC.search(text))))
 
@@ -195,18 +263,16 @@ def constrain_call(call, text, history):
 
     # Validate the whole untrusted argument object before applying request scope.
     service_read_args(call)
-    if input_disposition(text, history) is not None:
+    prior = _prior_read(history)
+    if input_disposition(text, history) is not None or not _read_intent(text, prior):
         raise ValueError("Read request was blocked")
-    scope = _read_scope(text)
-    prior = _prior_read(history) if _FOLLOW_UP.search(text) else None
-    if scope is None and prior is not None:
-        scope = _read_scope(prior)
-    requested_days = _requested_days(text) or (_requested_days(prior) if prior is not None else [])
+    parameters = _read_parameters(text, prior)
+    if parameters is None:
+        raise ValueError("Read scope was not stated")
+    scope, requested_days = parameters
     arguments = call.arguments.copy()
     if requested_days:
         arguments["days"] = requested_days[0] if len(requested_days) == 1 else requested_days
-    if scope is None:
-        raise ValueError("Read scope was not stated")
     name, source = scope
     arguments.pop("source", None)
     if source is not None:

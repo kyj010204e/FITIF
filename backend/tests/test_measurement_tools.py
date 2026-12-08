@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import os
 from unittest import TestCase
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -59,6 +60,32 @@ class MeasurementToolsTests(TestCase):
         with self.assertRaises(HTTPException):
             execute_tool(101, ToolCall(name="read_glucose", arguments={"member_id": 102}))
 
+    def test_utc_window_across_dst_excludes_null_and_end_boundary(self):
+        clock = datetime(2026, 3, 11, 8, tzinfo=ZoneInfo("America/New_York"))
+        end = clock.astimezone(timezone.utc)
+        start = end - timedelta(days=7)
+        rows = [{"reading_id": i, "measured_at": stamp, "glucose_mg_dl": value,
+                 "is_interpolated": interpolate, "measurement_context": None}
+                for i, (stamp, value, interpolate) in enumerate(
+                    [(None, 440, False), (start, 109, False), (end, 999, True)])]
+        with patch("backend.measurement_summary.list_records", return_value=rows) as load:
+            result = load_summary(101, sources=("manual_glucose", "cgm"), days=(7,), now=clock)
+        self.assertEqual(load.call_args.kwargs["start"], start)
+        self.assertEqual(result["as_of"], end)
+        self.assertEqual(result["series"]["manual_glucose"]["windows"]["7"]["unknown_context"], 1)
+        self.assertEqual(result["series"]["cgm"]["windows"]["7"]["excluded_cgm_points"], 0)
+        self.assertEqual(result["series"]["cgm"]["windows"]["7"]["fields"]["glucose_mg_dl"]["average"], 109)
+
+    def test_corrupt_values_and_noncanonical_timestamp_are_rejected(self):
+        with self.assertRaises(HTTPException) as invalid:
+            summarize_window([{"measured_at": NOW, "reading_id": 1, "value": "corrupt"}],
+                             ("value",), start=NOW, end=NOW+timedelta(seconds=1))
+        self.assertEqual(invalid.exception.status_code, 503)
+        for timestamp in ("20250101T120000Z", "2025-01-01T12:00:00+09:00:30"):
+            with self.subTest(timestamp=timestamp), self.assertRaises(HTTPException) as invalid:
+                execute_tool(101, self.glucose(measured_at=timestamp))
+            self.assertEqual(invalid.exception.status_code, 422)
+
     def test_confirmation_checks_expiry_owner_and_payload_and_reuses_receipt(self):
         call = self.glucose()
         with patch("backend.measurement_tools.confirm_record",
@@ -98,15 +125,17 @@ class MeasurementToolsTests(TestCase):
             execute_tool(101, ToolCall(name="read_glucose", arguments={"days": [7, 30], "source": "cgm"}))
             self.assertEqual(read.call_args.kwargs["days"], (7, 30))
             self.assertEqual(read.call_args.kwargs["sources"], ("cgm",))
+            execute_tool(101, ToolCall(name="summarize_measurements", arguments={"source": "cgm"}))
+            self.assertEqual(read.call_args.kwargs["sources"], ("cgm", "blood_pressure"))
             for name, arguments in (
                 ("read_glucose", {"days": [7, 7]}), ("read_glucose", {"days": [7, 13]}),
                 ("read_glucose", {"days": ["7", 30]}), ("read_glucose", {"days": True}),
                 ("read_glucose", {"days": [7, 30], "member_id": 102}),
-                ("summarize_measurements", {"source": "cgm"}),
+                ("read_blood_pressure", {"source": "cgm"}),
             ):
                 with self.subTest(arguments=arguments), self.assertRaises(HTTPException):
                     execute_tool(101, ToolCall(name=name, arguments=arguments))
-            self.assertEqual(read.call_count, 1)
+            self.assertEqual(read.call_count, 2)
 
     def test_measurement_write_failure_leaves_receipt_in_same_rollback_scope(self):
         import psycopg2

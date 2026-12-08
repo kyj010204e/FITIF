@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hmac
 import json
+import re
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -23,6 +24,9 @@ READS = {
 }
 WRITES = {"record_glucose": Series.GLUCOSE, "record_blood_pressure": Series.PRESSURE}
 AUDIENCE = "fitif-measurement-confirmation"
+EXPLICIT_TIMESTAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})"
+)
 
 
 class StrictObject(BaseModel):
@@ -72,7 +76,7 @@ class WriteArgs(StrictObject):
         if not isinstance(data, dict) or type(data.get("measured_at")) is not str:
             raise ValueError("explicit timestamp required")
         timestamp = data["measured_at"]
-        if "T" not in timestamp or datetime.fromisoformat(timestamp).utcoffset() is None:
+        if not EXPLICIT_TIMESTAMP.fullmatch(timestamp) or datetime.fromisoformat(timestamp).utcoffset() is None:
             raise ValueError("ISO datetime with explicit offset required")
         return data
 

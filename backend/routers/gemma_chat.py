@@ -16,8 +16,9 @@ from .auth import get_current_member, owned_member_id
 from ..chat_knowledge import ChatKnowledge
 from ..local_http import local_opener, loopback_base
 from ..ollama_runtime import OllamaSettings, ensure_model_ready
-from ..measurement_planner import (constrain_call, input_disposition, is_measurement_request,
-                                   needs_medical_evidence, planner_messages, prior_user_turns,
+from ..measurement_planner import (constrain_call, implicit_glucose_report, input_disposition,
+                                   is_measurement_request, needs_medical_evidence, planner_messages,
+                                   prior_user_turns, stated_glucose_proposal, stated_read_call,
                                    unsupported_measurement_read, write_disposition)
 from ..measurement_tools import Confirmation, ToolCall, execute_tool, minimized_context, save_confirmed
 from ..patient_context import load_measurement_history, load_patient_context
@@ -100,19 +101,25 @@ def _invalid_json_constant(_value):
 
 
 def planned_measurement(text, owner, history=()):
-    reply = call_ollama(planner_messages(text, history))
+    implicit = implicit_glucose_report(text)
+    call = stated_read_call(text, history)
+    reply = call_ollama(planner_messages(text, history)) if call is None and not implicit else None
     try:
-        value = json.loads(reply, object_pairs_hook=_unique_json_object, parse_constant=_invalid_json_constant)
-        if value is None:
-            return None
-        call = constrain_call(ToolCall.model_validate(value), text, history)
+        if implicit:
+            call = stated_glucose_proposal(text)
+        elif call is None:
+            value = json.loads(reply, object_pairs_hook=_unique_json_object, parse_constant=_invalid_json_constant)
+            if value is None:
+                return None
+            call = constrain_call(ToolCall.model_validate(value), text, history)
         return execute_tool(owner, call)
     except (ValueError, RecursionError):
-        return {"name": "measurement_tool", "status": "invalid_request"}
+        return {"name": "measurement_tool", "status": "clarification_required" if implicit else "invalid_request"}
     except HTTPException as exc:
         if exc.status_code not in (422, 503):
             raise
-        return {"name": "measurement_tool", "status": "invalid_request" if exc.status_code == 422 else "unavailable"}
+        return {"name": "measurement_tool", "status": (
+            ("clarification_required" if implicit else "invalid_request") if exc.status_code == 422 else "unavailable")}
 
 
 @router.post("")
@@ -149,6 +156,8 @@ def chat(
                 if disposition else planned_measurement(text, owner, history))
         if tool is not None:
             tools.append(tool)
+            if tool["status"] == "clarification_required":
+                disposition = "clarification_required"
     if payload.include_measurements and disposition is None:
         try:
             context = load_measurement_history(owner, limit=3)
