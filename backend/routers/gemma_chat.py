@@ -192,13 +192,11 @@ def chat(
     action = explicit_action(payload.messages[-1].content, payload.context)
     if action is not None:
         return {**insufficient, **action_reply(action)}
-    if measurement and not needs_medical_evidence(text):
+    questions = knowledge.plan_questions(text) if isinstance(knowledge, ChatKnowledge) else ()
+    if measurement and not needs_medical_evidence(text) and not questions:
         ok = any(tool["status"] == "ok" for tool in tools)
         return {**no_evidence, "answer": "조회한 기록을 아래에 표시했어요." if ok else
                 "기록을 확인하지 못했어요. 조회할 항목과 기간을 다시 말씀해 주세요."}
-    if not isinstance(knowledge, ChatKnowledge):
-        return insufficient
-    questions = knowledge.plan_questions(payload.messages[-1].content)
     if not questions:
         return insufficient
     result = knowledge.search_for_patient(questions, load_patient_context(owner))
@@ -210,7 +208,14 @@ def chat(
     context = minimized_context(tools) if (
         payload.use_health_tools and os.environ.get("FITIF_ALLOW_MODEL_MEASUREMENTS") == "1"
     ) else {}
-    answer = generate_answer(payload, evidence, measurement_context=context) if context else generate_answer(payload, evidence)
+    if len(questions) == 1 and questions[0].intent == "older_adult_community_activity_support":
+        records = "조회한 기록은 아래에 표시했어요. " if any(tool["status"] == "ok" for tool in tools) else ""
+        answer = records + (
+            "확인된 자료는 의료 인력이 지역사회의 신체활동 자원과 연계하도록 안내해요. "
+            "이 채팅에서는 개별 기관을 찾아주거나 연결·예약을 진행할 수 없어요."
+        )
+    else:
+        answer = generate_answer(payload, evidence, measurement_context=context) if context else generate_answer(payload, evidence)
     if knowledge.evidence_for_prompt(result) != evidence:
         return insufficient
     return {
